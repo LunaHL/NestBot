@@ -222,7 +222,9 @@ const addon = (id, source) => ({
   );
   dms.length = 0;
 
+  const { NO_GUARANTEE: NOTE } = load('utils/ui');
   const boardMsg = general.sent.at(-1);
+  assert.ok(text(boardMsg.payload).includes(NOTE));
   assert.ok(text(boardMsg.payload).includes('no warnings') && boardMsg.pinned);
   const inChannel = opts => run('modcheck', null, opts);
 
@@ -265,6 +267,7 @@ const addon = (id, source) => ({
   assert.equal(warning.payload.content, '@everyone');
   assert.deepEqual(warning.payload.allowedMentions, { parse: ['everyone'] });
   assert.ok(text(warning.payload).includes('I’m asking the author.'));
+  assert.ok(text(warning.payload).includes(NOTE));
   assert.ok(
     text(boardMsg.payload).includes('be careful'),
     'the board turns red',
@@ -278,6 +281,7 @@ const addon = (id, source) => ({
 
   await click('modcheck:clear:1', 'admin');
   assert.ok(text(warning.payload).includes('All clear'));
+  assert.ok(text(warning.payload).includes(NOTE));
   assert.ok(text(general.sent.at(-1).payload).includes('All clear'));
   assert.ok(!general.sent.at(-1).payload.content, 'no ping for the all-clear');
   assert.ok(text(boardMsg.payload).includes('no warnings'));
@@ -339,6 +343,7 @@ const addon = (id, source) => ({
   before = general.sent.length;
   out = await inChannel({ mod: 'https://x.example.com/a.js' });
   assert.ok(text(out).includes('Needs a closer look'));
+  assert.ok(text(out).includes(NOTE));
   assert.equal(general.sent.length, before, 'private first');
   assert.ok(
     text(await click(buttonId(out, 'show'), 'b')).includes('too old'),
@@ -364,7 +369,8 @@ const addon = (id, source) => ({
   await click('hacked:dm', 'a');
   assert.ok(dms.length === 1 && dms[0].to === 'a');
   for (let i = 1; i <= 6; i++)
-    assert.ok((await click(`hacked:step:${i}`, 'a'))[0].embeds);
+    assert.ok(text(await click(`hacked:step:${i}`, 'a')).includes(NOTE));
+  assert.ok(text(out).includes(NOTE));
   F.MEMBERS.b.user.send = async () => {
     throw new Error('Cannot send messages to this user');
   };

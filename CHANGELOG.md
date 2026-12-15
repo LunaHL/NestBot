@@ -1,5 +1,10 @@
 # NestBot Changelog
 
+## V 1.27.2 (December 2026)
+
+**Changed**
+- Every card of the mod watcher, `/modcheck` and `/hacked` (warnings, all-clear, status board, results, each step) says that it's only a helper and no guarantee
+
 ## V 1.27.1 (December 2026)
 
 **Fixed**

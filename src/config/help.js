@@ -225,7 +225,7 @@ const CATEGORIES = [
       {
         name: '🛡️ Mod watcher',
         feature: 'modcheck',
-        text: 'NestBot compares every mod in FUSAM with its last version every 6 hours. If an update looks dangerous, there’s a warning in the mod channel; the pinned board there shows what to switch off right now. It finds known patterns, so no warning doesn’t mean “safe”.',
+        text: 'NestBot compares every mod in FUSAM with its last version every 6 hours. If an update looks dangerous, there’s a warning in the mod channel; the pinned board there shows what to switch off right now. It’s only a helper, no guarantee: no warning doesn’t mean “safe”.',
       },
     ],
   },
@@ -418,12 +418,12 @@ const COMMANDS = {
   },
   modcheck: {
     explain:
-      'Check a BC mod by name, or any script by its link (GitHub, GitLab, Gist, Greasy Fork or the file itself). Only you see the answer; then you pick: show it to everyone, keep it private or ask for a closer look. Only works in the mod channel. The script is only read, never run.',
+      'Check a BC mod by name, or any script by its link (GitHub, GitLab, Gist, Greasy Fork or the file itself). Only you see the answer; then you pick: show it to everyone, keep it private or ask for a closer look. Only works in the mod channel. The script is only read, never run. Only a helper, no guarantee.',
     tips: 'Admins: channel and automatic warnings are in `/settings mods`.',
   },
   hacked: {
     explain:
-      'Your BC account or a mod seems hacked? Step-by-step help, here or by DM. Only you see it, admins don’t, and nothing is saved. If you want, it asks a person to write to you.',
+      'Your BC account or a mod seems hacked? Step-by-step help, here or by DM. Only you see it, admins don’t, and nothing is saved. If you want, it asks a person to write to you. Only a helper, no guarantee.',
   },
   suggest: {
     explain:

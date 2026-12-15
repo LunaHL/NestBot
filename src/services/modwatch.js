@@ -377,16 +377,16 @@ function publicCard(f) {
         ? ui.COLORS.danger
         : ui.COLORS.warning,
     text: cleared
-      ? `${f.note ? `${f.note}\n\n` : ''}You can use this mod again.`
+      ? `${f.note ? `${f.note}\n\n` : ''}As far as we can tell, you can use this mod again.`
       : (f.note ? `${f.note}\n\n` : '') +
         `After its last update this BC mod:\n${f.signs.map(s => `• ${s}`).join('\n')}\n\n` +
         '**What to do:** switch it off in FUSAM and reload BC, until there’s an all-clear here.' +
         help,
     footer: cleared
-      ? undefined
+      ? ui.NO_GUARANTEE
       : f.auto
-        ? 'Found automatically, a person is still checking it. It may turn out harmless.'
-        : 'It may turn out harmless. Better safe than sorry.',
+        ? `Found automatically, a person is still checking it. ${ui.NO_GUARANTEE}`
+        : `Better safe than sorry. ${ui.NO_GUARANTEE}`,
   });
 }
 
@@ -555,7 +555,7 @@ function board() {
             ? '\n🔒 `/hacked` helps if something went wrong, only you see it'
             : '') +
           `\n\n-# ${n} mods from FUSAM${w.lastCheck ? `, last checked <t:${Math.floor(w.lastCheck / 1000)}:R>` : ', first check is running'}. ` +
-          'A check can miss things: no warning doesn’t mean “safe”.',
+          `No warning doesn’t mean “safe”. ${ui.NO_GUARANTEE}`,
       }),
     ],
     allowedMentions: { parse: [] },

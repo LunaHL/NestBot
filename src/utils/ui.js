@@ -57,6 +57,10 @@ function duration(seconds) {
   return rest ? `${h} h ${rest} min` : `${h} h`;
 }
 
+// On every card about mod safety and hacked accounts
+const NO_GUARANTEE =
+  'This is only a helper, no guarantee. It can miss things or be wrong.';
+
 const MEDALS = ['🥇', '🥈', '🥉'];
 const rank = i => MEDALS[i] || `**${i + 1}.**`;
 
@@ -70,4 +74,5 @@ module.exports = {
   duration,
   rank,
   MEDALS,
+  NO_GUARANTEE,
 };

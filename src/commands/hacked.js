@@ -72,7 +72,7 @@ function overview() {
             .map((s, i) => `${i + 1}. **${s.title}**`)
             .join('\n') +
           '\n\nI’ll walk you through it step by step, in a direct message if you like.',
-        footer: 'Only you can see this. No admin sees it, and I save nothing.',
+        footer: `Only you can see this. No admin sees it, and I save nothing.\n${ui.NO_GUARANTEE}`,
       }),
     ],
     components: [
@@ -94,6 +94,7 @@ function step(n) {
           title: '✅ That’s everything',
           color: ui.COLORS.success,
           text: 'You did well. If something still feels off, start again with `/hacked` or talk to a person.',
+          footer: ui.NO_GUARANTEE,
         }),
       ],
       components: maintainer.maintainerId() ? [row(...personButton())] : [],
@@ -103,6 +104,7 @@ function step(n) {
       ui.card({
         title: `${n + 1}/${STEPS.length} · ${s.title}`,
         text: s.text,
+        footer: ui.NO_GUARANTEE,
       }),
     ],
     components: [

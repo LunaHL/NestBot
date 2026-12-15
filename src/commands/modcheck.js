@@ -62,7 +62,7 @@ function linkCard(link, r) {
       (r.missing.length
         ? `\n\n⚠️ ${r.missing.length} part(s) couldn’t be loaded.`
         : ''),
-    footer: `${r.files} file(s) read, nothing was run · I look for known patterns, this is no virus scan and never means “safe”`,
+    footer: `${r.files} file(s) read, nothing was run, no virus scan · ${ui.NO_GUARANTEE}`,
   });
 }
 
@@ -93,7 +93,7 @@ function modCard({ versions, warnings }) {
       },
       { name: 'Loaded from', value: code(main.source) },
     ],
-    footer: 'Checked every 6 hours. No warning doesn’t mean “safe”.',
+    footer: `Checked every 6 hours · ${ui.NO_GUARANTEE}`,
   });
 }
 
