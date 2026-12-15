@@ -293,7 +293,8 @@ async function checkAll({
     ...inManifest(manifest),
   ];
   const before = Object.keys(state().mods || {});
-  const first = !before.length;
+  // Also after a restart in the middle of the first check
+  const first = !state().lastCheck;
   const findings = [];
 
   for (const entry of entries) {
@@ -611,6 +612,18 @@ async function tick() {
   await refreshBoards();
 }
 
+/**
+ * Is the FUSAM list there? If not (just switched on), the first check starts
+ * right away instead of at the next tick.
+ */
+function ready() {
+  if (state().lastCheck) return true;
+  check()
+    .then(refreshBoards)
+    .catch(e => console.error('[Mod watcher] First check failed:', e));
+  return false;
+}
+
 /** Called once when the bot is ready. */
 function startModwatch(c) {
   client = c;
@@ -648,6 +661,7 @@ function info(id) {
 
 module.exports = {
   startModwatch,
+  ready,
   check,
   compare,
   ownerOf,

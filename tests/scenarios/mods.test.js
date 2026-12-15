@@ -194,19 +194,34 @@ const addon = (id, source) => ({
     'https://w.example.com/wce.js': mod(),
     'https://l.github.io/l.js': mod(),
   };
-  const check = () =>
-    modwatch.check({
-      getJson: async () => ({ addons }),
-      inspect: async ([url]) => {
-        if (state[url] instanceof Error) throw state[url];
-        return structuredClone(state[url] || mod());
-      },
-    });
-  await check();
+  modsource.json = async () => ({ addons });
+  modsource.inspect = async ([url]) => {
+    if (state[url] instanceof Error) throw state[url];
+    return structuredClone(state[url] || mod());
+  };
+  const check = () => modwatch.check();
+  // Setting the channel starts it; until it's done /modcheck says so
+  await run('settings', 'mods', { channel: general }, 'admin');
+  out = await run('modcheck', null, { mod: 'WCE' });
+  assert.ok(text(out).includes('for the first time'));
+  await check(); // the one that's already running
+  await new Promise(done => setTimeout(done, 10));
+  assert.equal(
+    dms.filter(d => text(d).includes('mod watcher is running')).length,
+    1,
+    'checked once',
+  );
+  assert.equal(
+    db.read(d => d.modwatch.small.length),
+    0,
+    'nothing is new yet',
+  );
   assert.ok(text(dms).includes('3 of 3'), 'the mods and FUSAM itself');
+  assert.ok(
+    text(await run('modcheck', null, { mod: 'WCE' })).includes('WCE Mod'),
+  );
   dms.length = 0;
 
-  await run('settings', 'mods', { channel: general }, 'admin');
   const boardMsg = general.sent.at(-1);
   assert.ok(text(boardMsg.payload).includes('no warnings') && boardMsg.pinned);
   const inChannel = opts => run('modcheck', null, opts);

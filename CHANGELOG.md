@@ -1,5 +1,10 @@
 # NestBot Changelog
 
+## V 1.27.1 (December 2026)
+
+**Fixed**
+- The mod watcher's first check starts as soon as the mod channel is set or someone uses `/modcheck`, not up to 30 minutes later. Until it's done, `/modcheck` says that it's still reading the list instead of “I don’t know that mod”
+
 ## V 1.27 (December 2026)
 
 **New** (both off by default, switch on in `/settings features`)

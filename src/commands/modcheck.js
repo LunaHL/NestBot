@@ -339,6 +339,12 @@ module.exports = {
       await interaction.deferReply({ flags: 64 });
       return checkLink(interaction, what.replace(/^<|>$/g, ''));
     }
+    if (!modwatch.ready())
+      return interaction.reply(
+        ui.info(
+          '⏳ I’m reading all mods in FUSAM for the first time. Try again in a minute or two.',
+        ),
+      );
     const hit = modwatch.info(what)
       ? { value: what }
       : modwatch.search(what)[0];

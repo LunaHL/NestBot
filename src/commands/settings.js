@@ -669,7 +669,11 @@ module.exports = {
         flags: 64,
         allowedMentions: { parse: [] },
       });
-      if (channel) await require('../services/modwatch').refreshBoards();
+      if (channel) {
+        const modwatch = require('../services/modwatch');
+        await modwatch.refreshBoards();
+        modwatch.ready(); // first time: check right away
+      }
       return;
     }
 

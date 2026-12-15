@@ -217,6 +217,9 @@ console.log = () => {}; // keep the output short
   // may have some off)
   const features = require(path.join(ROOT, 'src/services/features'));
   for (const key of Object.keys(features.FEATURES)) features.set(key, true);
+  // The BC mod watcher would download the FUSAM list
+  require(path.join(ROOT, 'src/services/modsource')).json = () =>
+    new Promise(() => {});
   const commands = loadCommands();
   client.commands = new Map(commands.map(c => [c.data.name, c]));
   let count = 0;
