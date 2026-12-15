@@ -1,6 +1,7 @@
 // /modcheck: look up a BC mod from FUSAM, or check the script behind a link.
 // Only in the mod channel (/settings mods channel:). The answer is private;
-// whoever asked can show it to everyone or ask the maintainer to look at it.
+// whoever asked can show it to everyone or tell the maintainer what they heard
+// about it. The maintainer can also warn everyone about a mod from here.
 // Logic: services/modwatch.js, modsource.js, modscan.js.
 // Also the buttons under the watcher's DMs to the maintainer ("modcheck:…").
 const crypto = require('crypto');
@@ -23,7 +24,7 @@ const maintainer = require('../services/maintainer');
 
 const LINKS_PER_10_MIN = 5;
 const RESULT_MS = 14 * 60 * 1000; // Discord lets us edit a private answer for 15 min
-const results = new Map(); // token → { embed, link, by, at } (only in memory)
+const results = new Map(); // token → { embed, link, mod, by, at } (only in memory)
 const recent = new Map(); // user id → times of their link checks
 let busy = false; // one link at a time, the server is small
 
@@ -105,7 +106,14 @@ function remember(result) {
   return token;
 }
 
+const warnButton = id =>
+  new ButtonBuilder()
+    .setCustomId(`modcheck:warn:${id}`)
+    .setLabel('🔴 Warn about this mod')
+    .setStyle(ButtonStyle.Danger);
+
 function resultMessage(result) {
+  const isMaintainer = result.by === maintainer.maintainerId();
   const token = remember(result);
   const button = (action, label, style) =>
     new ButtonBuilder()
@@ -119,9 +127,10 @@ function resultMessage(result) {
       new ActionRowBuilder().addComponents(
         button('show', '📢 Show everyone', ButtonStyle.Primary),
         button('keep', '🔒 Keep it private', ButtonStyle.Secondary),
-        ...(maintainer.maintainerId()
-          ? [button('ask', '🙋 Ask for a closer look', ButtonStyle.Secondary)]
+        ...(maintainer.maintainerId() && !isMaintainer
+          ? [button('ask', '🙋 Report / ask about it', ButtonStyle.Secondary)]
           : []),
+        ...(isMaintainer && result.mod ? [warnButton(result.mod)] : []),
       ),
     ],
   };
@@ -164,6 +173,24 @@ async function checkLink(interaction, link) {
 
 //* Buttons
 
+const askForm = token =>
+  new ModalBuilder()
+    .setCustomId(`modcheck:asksend:${token}`)
+    .setTitle('Report / ask about it')
+    .addComponents(
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId('text')
+          .setLabel('What did you hear or notice? (optional)')
+          .setPlaceholder(
+            'It’s sent by DM with your name, nobody else sees it.',
+          )
+          .setStyle(TextInputStyle.Paragraph)
+          .setMaxLength(1000)
+          .setRequired(false),
+      ),
+    );
+
 // Under someone's /modcheck answer
 async function resultButton(interaction, action, token) {
   const r = results.get(token);
@@ -193,9 +220,16 @@ async function resultButton(interaction, action, token) {
         : { content: '❌ I couldn’t post it in the mod channel.' },
     );
   }
+  if (action === 'ask') return interaction.showModal(askForm(token));
+  const said = interaction.fields.getTextInputValue('text').trim();
   const sent = await maintainer.dm({
-    content: `🙋 <@${r.by}> asks for a closer look at ${r.link ? `this link:\n${code(r.link)}` : 'this mod:'}`,
+    content:
+      `🙋 <@${r.by}> asks for a closer look at ${r.link ? `this link:\n${code(r.link)}` : 'this mod:'}` +
+      (said ? `\n>>> ${said.slice(0, 1000)}` : ''),
     embeds: [r.embed],
+    components: r.mod
+      ? [new ActionRowBuilder().addComponents(warnButton(r.mod))]
+      : [],
     allowedMentions: { parse: [] },
   });
   if (sent) results.delete(token);
@@ -226,6 +260,23 @@ const noteForm = f =>
       ),
     );
 
+// A new DM with the preview: it stays there for the all-clear later
+async function warn(interaction, id) {
+  const f = modwatch.warnAbout(id);
+  const sent = f && (await maintainer.dm(modwatch.findingDm(f)));
+  return interaction.reply(
+    sent
+      ? ui.info(
+          '🔴 I sent you a DM with the warning. Nothing is posted yet, you decide there.',
+        )
+      : ui.fail(
+          f
+            ? 'I couldn’t send you a DM.'
+            : 'I don’t know that mod from FUSAM anymore.',
+        ),
+  );
+}
+
 // Under the watcher's DMs: only for the maintainer
 async function findingButton(interaction, action, id) {
   if (
@@ -233,6 +284,7 @@ async function findingButton(interaction, action, id) {
     interaction.user.id !== maintainer.maintainerId()
   )
     return interaction.reply(ui.fail('That button isn’t for you.'));
+  if (action === 'warn') return warn(interaction, id);
   let f = modwatch.getFinding(id);
   if (!f)
     return interaction.update({
@@ -277,10 +329,11 @@ async function findingButton(interaction, action, id) {
 }
 
 async function handleComponent(interaction) {
-  const [, action, id] = interaction.customId.split(':');
-  return ['show', 'keep', 'ask'].includes(action)
+  const [, action, ...rest] = interaction.customId.split(':');
+  const id = rest.join(':');
+  return ['show', 'keep', 'ask', 'asksend'].includes(action)
     ? resultButton(interaction, action, id)
-    : findingButton(interaction, action, Number(id));
+    : findingButton(interaction, action, action === 'warn' ? id : Number(id));
 }
 
 module.exports = {
@@ -357,6 +410,7 @@ module.exports = {
     return interaction.reply({
       ...resultMessage({
         embed: modCard(modwatch.info(hit.value)),
+        mod: hit.value,
         by: interaction.user.id,
       }),
       flags: 64,

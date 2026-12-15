@@ -1,5 +1,18 @@
 # NestBot Changelog
 
+## V 1.28 (December 2026)
+
+**New**
+- 🛠️ **Security fixes:** the mod watcher reads the titles of the mods' public changes. If one is about security (“Fix XSS …”), the maintainer gets a DM and can post “reload BC, so you get the newest version”. If there's a warning for that mod, the all-clear is one click away
+- 📣 **News that a mod is unsafe:** new public problem reports about security on GitHub, and what members heard: “Report / ask about it” under `/modcheck` now has a text field, sent to the maintainer by DM
+- 🔴 **Warning by hand:** for a known hole that isn't fixed yet, the maintainer has the button “Warn about this mod” under `/modcheck` and under members' reports. It's posted like the other warnings and shows up on the board
+- A DM if the FUSAM list can't be loaded for half a day
+
+Nothing of this is posted by itself, and members never see how a hole works.
+
+**Fixed**
+- Mods with their name in several languages were called “[object Object]”
+
 ## V 1.27.2 (December 2026)
 
 **Changed**

@@ -123,6 +123,43 @@ const addon = (id, source) => ({
     /program or an archive/,
   );
 
+  //* A project's public changes
+  const feed = `<feed><title>x</title><entry><id>tag:github.com,2008:Grit::Commit/abc</id>
+    <link type="text/html" rel="alternate" href="https://github.com/o/r/commit/abc"/>
+    <title>
+        Fix XSS in &lt;b&gt; names &amp; more
+    </title><updated>2026-12-15T14:30:49Z</updated></entry><entry><id>broken`;
+  let asked;
+  const feedFake = async url => {
+    asked = url;
+    return { url, body: Buffer.from(feed), type: '' };
+  };
+  assert.deepEqual(
+    await modsource.projectChanges('https://github.com/o/r.git', {
+      fetch: feedFake,
+    }),
+    [
+      {
+        id: 'abc',
+        title: 'Fix XSS in <b> names & more',
+        url: 'https://github.com/o/r/commit/abc',
+        at: Date.parse('2026-12-15T14:30:49Z'),
+      },
+    ],
+  );
+  assert.equal(asked, 'https://github.com/o/r/commits.atom');
+  asked = null;
+  for (const other of [
+    '',
+    'https://evil.example.com/o/r',
+    'https://gitlab.com/o/r?x',
+  ])
+    assert.deepEqual(
+      await modsource.projectChanges(other, { fetch: feedFake }),
+      [],
+    );
+  assert.equal(asked, null, 'only known project sites');
+
   //* Comparing: one sign is notable, several together are critical
   const base = {
     source: 'https://a.github.io/m.js',
@@ -199,6 +236,11 @@ const addon = (id, source) => ({
     if (state[url] instanceof Error) throw state[url];
     return structuredClone(state[url] || mod());
   };
+  // What the projects say: { repository: [changes] }, [problem reports]
+  const changes = {};
+  let issues = [];
+  modsource.projectChanges = async repo => changes[repo] || [];
+  modsource.newIssues = async () => issues;
   const check = () => modwatch.check();
   // Setting the channel starts it; until it's done /modcheck says so
   await run('settings', 'mods', { channel: general }, 'admin');
@@ -350,7 +392,9 @@ const addon = (id, source) => ({
     'not someone else’s',
   );
   dms.length = 0;
-  await click(buttonId(out, 'ask'), 'a');
+  assert.ok((await click(buttonId(out, 'ask'), 'a'))[0].modal);
+  const send = o => buttonId(o, 'ask').replace(':ask:', ':asksend:');
+  await submit(send(out), 'a');
   assert.ok(dms[0].to === 'admin' && text(dms).includes('x.example.com'));
   out = await inChannel({ mod: 'https://x.example.com/a.js' });
   await click(buttonId(out, 'show'), 'a');
@@ -360,6 +404,104 @@ const addon = (id, source) => ({
   assert.ok(text(out).includes('a lot of links'));
   out = await run('modcheck', null, { mod: 'WCE' }, 'a', { channelId: 'hub' });
   assert.ok(text(out).includes('are checked in <#general>'));
+
+  //* A member heard something → the maintainer warns → a fix → all-clear
+  const repo = 'https://github.com/o/wce';
+  addons[0] = {
+    ...addon('WCE', 'https://w.example.com/wce.js'),
+    name: { cn: '模组', en: 'WCE Mod' },
+    repository: repo,
+  };
+  await check();
+  assert.deepEqual(modwatch.search('wce'), [{ name: 'WCE Mod', value: 'WCE' }]);
+  dms.length = 0;
+  before = general.sent.length;
+  out = await run('modcheck', null, { mod: 'WCE' }, 'b');
+  assert.ok(!text(out).includes('Warn about'), 'only for the maintainer');
+  await submit(send(out), 'b', { text: 'Someone says it has a hole' });
+  assert.ok(text(dms).includes('it has a hole'));
+  assert.ok(
+    text(await click('modcheck:warn:WCE', 'b')).includes('isn’t for you'),
+  );
+  assert.equal(dms.length, 1);
+  await click(buttonId([dms.at(-1).payload], 'warn'), 'admin');
+  assert.ok(text(dms.at(-1)).includes('known security problem'));
+  assert.equal(general.sent.length, before, 'nothing posted yet');
+  const warningId = buttonId([dms.at(-1).payload], 'post').split(':')[2];
+  out = await run('modcheck', null, { mod: 'WCE' }, 'admin');
+  await click(buttonId(out, 'warn'), 'admin');
+  assert.equal(
+    buttonId([dms.at(-1).payload], 'post').split(':')[2],
+    warningId,
+    'one warning per mod',
+  );
+  await click(`modcheck:post:${warningId}`, 'admin');
+  assert.ok(text(general.sent.at(-1).payload).includes('Careful with WCE Mod'));
+  assert.ok(
+    !text(general.sent.at(-1).payload).includes('After its last update'),
+  );
+  assert.ok(
+    text(await inChannel({ mod: 'WCE' })).includes('There’s a warning'),
+  );
+
+  // Only new, clear titles count; nothing is posted by itself
+  before = general.sent.length;
+  dms.length = 0;
+  const day = 24 * 3600 * 1000;
+  const news = (id, title, age = 0) => ({
+    id,
+    title,
+    url: `https://github.com/o/wce/commit/${id}`,
+    at: Date.now() - age * day,
+  });
+  changes[repo] = [
+    news('1', 'Bump x to fix security vulnerabilities'),
+    news('2', 'New outfits'),
+    news('3', 'Fix XSS from last year', 400),
+  ];
+  issues = [{ ...news('i1', 'Enhance password field'), repo: 'o/wce' }];
+  await check();
+  assert.equal(dms.length, 0);
+  changes[repo].push(
+    news('4', 'Fix XSS in [names](https://evil.example.com) @everyone'),
+  );
+  await check();
+  await check();
+  assert.equal(dms.length, 1, 'told once');
+  assert.ok(text(dms).includes('Security fix: WCE Mod'));
+  assert.ok(
+    !/@everyone \(|evil\.example\.com\)|\/\/evil/.test(dms[0].payload.content),
+  );
+  assert.equal(general.sent.length, before);
+  const fixId = buttonId([dms.at(-1).payload], 'post').split(':')[2];
+  await click(`modcheck:post:${fixId}`, 'admin');
+  const fixCard = text(general.sent.at(-1).payload);
+  assert.ok(fixCard.includes('reload BC') && fixCard.includes(NOTE));
+  assert.ok(!fixCard.includes('XSS'), 'members don’t see how it worked');
+  await click(`modcheck:clear:${warningId}`, 'admin');
+  assert.ok(text(general.sent.at(-1).payload).includes('All clear'));
+  assert.ok(
+    !text(await inChannel({ mod: 'WCE' })).includes('There’s a warning'),
+  );
+
+  // Someone reports a hole publicly
+  dms.length = 0;
+  issues = [{ ...news('i2', 'Security: names can run code'), repo: 'O/wce' }];
+  await check();
+  assert.ok(text(dms).includes('Security problem: WCE Mod'));
+
+  // The FUSAM list is gone: told once, after half a day
+  dms.length = 0;
+  modsource.json = async () => {
+    throw new Error('404');
+  };
+  await assert.rejects(check());
+  assert.equal(dms.length, 0);
+  db.perform(d => (d.modwatch.listFailing.since -= day));
+  await assert.rejects(check());
+  await assert.rejects(check());
+  assert.equal(dms.length, 1);
+  assert.ok(text(dms).includes('can’t load the FUSAM list'));
 
   //* /hacked: private, DMs, a person only on request
   dms.length = 0;

@@ -6,6 +6,10 @@
 //   if /settings mods autopost: is on, and to the maintainer either way.
 // - notable: one sign. Only the maintainer, who decides with buttons.
 // - small stuff: once a day in one DM.
+// - security news: the titles of the mods' public changes and problem reports
+//   ("Fix XSS …"). Never posted by itself.
+// - known problems: the maintainer warns by hand (button under /modcheck), e.g.
+//   when someone told them about a hole that isn't fixed yet.
 // Only *changes* count: what a mod has always done is its normal.
 //
 // Nothing is run, only read (services/modscan.js). Stored are addresses,
@@ -15,7 +19,10 @@
 //   mods: { 'WCE/stable': { id, dist, name, author, repository, source, hash,
 //           flags, hosts, versions, missing, checkedAt, changedAt, failing } },
 //   findings: { id: { id, level, key, name, signs, at, status, note, auto,
-//               posts: [{ guildId, channelId, messageId }] } },
+//               posts: [{ guildId, channelId, messageId }],
+//               kind: undefined (an update) | 'fix' | 'report' (known problem),
+//               news: [{ title, url, at }] (only shown to the maintainer) } },
+//   newsSeen: [id], listFailing: { since, told },
 //   small: [text], boards: { guildId: { channelId, messageId } } }
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const db = require('../utils/db');
@@ -31,6 +38,13 @@ const BASE = 'https://sidiousious.gitlab.io/bc-addon-loader';
 const EVERY_MS = 6 * 3600 * 1000;
 const DAY_MS = 24 * 3600 * 1000;
 const KEEP_FINDINGS = 100;
+const NEWS_MS = 14 * DAY_MS; // changes often become public days after they're made
+
+// Titles of changes and reports that are about security …
+const SECURITY =
+  /\bxss\b|\bsecurity\b|\bvulnerab|\bexploit|\brce\b|\b(?:code|html|script) (?:injection|execution)\b|\bsaniti[sz]|\bmalicious\b|\bmalware\b|\binsecure\b|漏洞|加固/i;
+// … but not the routine ones about a project's own tools
+const ROUTINE = /\bnpm\b|\baudit\b|\bdependa|\bdependenc|\bbump\b/i;
 
 // Plain links in texts and menus, not places a mod would send something to
 const HARMLESS =
@@ -43,7 +57,10 @@ const copy = x => (x ? JSON.parse(JSON.stringify(x)) : x);
 const state = () => db.read(d => d.modwatch) || {};
 const getFinding = id => copy(state().findings?.[id]) || null;
 const openWarnings = () =>
-  Object.values(state().findings || {}).filter(f => f.status === 'posted');
+  Object.values(state().findings || {}).filter(
+    f => f.status === 'posted' && f.kind !== 'fix',
+  );
+const modId = key => key.slice(0, key.lastIndexOf('/'));
 
 function change(fn) {
   return db.perform(d => {
@@ -153,18 +170,39 @@ async function projectChangedSince(repository, since) {
 
 //* Checking
 
+// Some mods have their name in several languages: { en, cn, … }
+const inEnglish = x =>
+  x && typeof x === 'object' ? x.en || Object.values(x)[0] : x;
+
 const inManifest = data =>
   data.addons.flatMap(a =>
     (a.versions || []).map(v => ({
       key: `${a.id}/${v.distribution}`,
       id: String(a.id),
       dist: String(v.distribution),
-      name: String(a.name || a.id).slice(0, 80),
-      author: String(a.author || '?').slice(0, 80),
+      name: String(inEnglish(a.name) || a.id).slice(0, 80),
+      author: String(inEnglish(a.author) || '?').slice(0, 80),
       repository: String(a.repository || ''),
       source: String(v.source),
     })),
   );
+
+/** The FUSAM list. Gone for half a day: tell the maintainer once. */
+async function loadList(getJson) {
+  try {
+    const manifest = await getJson(`${BASE}/manifest.json`);
+    if (state().listFailing) change(w => delete w.listFailing);
+    return manifest;
+  } catch (e) {
+    const failing = state().listFailing || { since: Date.now() };
+    if (!failing.told && Date.now() - failing.since > DAY_MS / 2)
+      failing.told = await maintainer.dm({
+        content: `📡 **I can’t load the FUSAM list since <t:${Math.floor(failing.since / 1000)}:f>.** Maybe FUSAM is down or was taken offline. I can’t check any mods until it’s back.`,
+      });
+    change(w => (w.listFailing = { ...failing }));
+    throw e;
+  }
+}
 
 /** Check one mod, remember its new state. Returns its finding, if any. */
 async function checkMod(entry, inspect) {
@@ -241,7 +279,7 @@ async function checkMod(entry, inspect) {
 
 const addSmall = text => change(w => w.small.push(text));
 
-function addFinding(level, entry, signs) {
+function addFinding(level, entry, signs, extra = {}) {
   return copy(
     change(w => {
       const id = (w.nextId = (w.nextId || 0) + 1);
@@ -250,7 +288,8 @@ function addFinding(level, entry, signs) {
         0,
         Math.max(0, keys.length - KEEP_FINDINGS + 1),
       ))
-        if (w.findings[k].status !== 'posted') delete w.findings[k];
+        if (w.findings[k].status !== 'posted' || w.findings[k].kind === 'fix')
+          delete w.findings[k];
       return (w.findings[id] = {
         id,
         level,
@@ -264,8 +303,97 @@ function addFinding(level, entry, signs) {
         note: '',
         auto: false,
         posts: [],
+        ...extra,
       });
     }),
+  );
+}
+
+/**
+ * Did a project fix a security problem, or did someone report one? Only as
+ * good as the titles: a fix called "small changes" isn't noticed.
+ */
+async function checkNews(entries) {
+  const projects = new Map(); // repository → the mod it belongs to
+  for (const e of entries)
+    if (e.repository && !projects.has(e.repository))
+      projects.set(e.repository, e);
+
+  const now = Date.now();
+  const seen = new Set(state().newsSeen || []);
+  const isNews = n =>
+    !seen.has(n.id) &&
+    now - n.at < NEWS_MS &&
+    SECURITY.test(n.title) &&
+    !ROUTINE.test(n.title);
+  const found = [];
+  const add = (entry, kind, news) => {
+    if (!news.length) return;
+    news.forEach(n => seen.add(n.id));
+    found.push(
+      addFinding(
+        'notable',
+        entry,
+        kind === 'fix' ? [] : ['someone reported a possible security problem'],
+        {
+          kind,
+          news: news
+            .slice(0, 3)
+            .map(({ title, url, at }) => ({ title, url, at })),
+        },
+      ),
+    );
+  };
+
+  for (const [repository, entry] of projects) {
+    try {
+      add(
+        entry,
+        'fix',
+        (await modsource.projectChanges(repository)).filter(isNews),
+      );
+    } catch (e) {
+      console.warn(`[Mods] News of ${entry.key}: ${e.message}`);
+    }
+  }
+  try {
+    const issues = (
+      await modsource.newIssues([...projects.keys()], now - NEWS_MS)
+    ).filter(isNews);
+    for (const [repository, entry] of projects) {
+      const repo = modsource.githubPath(repository)?.toLowerCase();
+      add(
+        entry,
+        'report',
+        issues.filter(i => repo && i.repo?.toLowerCase() === repo),
+      );
+    }
+  } catch (e) {
+    console.warn(`[Mods] Problem reports: ${e.message}`);
+  }
+  change(w => (w.newsSeen = [...seen].slice(-500)));
+  return found;
+}
+
+/** The maintainer knows about a problem: a finding to post, or the open one. */
+function warnAbout(id) {
+  const mod = info(id);
+  if (!mod) return null;
+  const main = mod.versions.find(v => v.dist === 'stable') || mod.versions[0];
+  const open = Object.values(state().findings || {}).find(
+    f =>
+      f.kind === 'report' &&
+      modId(f.key) === id &&
+      ['open', 'posted'].includes(f.status),
+  );
+  return (
+    copy(open) ||
+    addFinding(
+      'critical',
+      main,
+      ['has a known security problem that isn’t fixed yet'],
+      { kind: 'report' },
+    )
   );
 }
 
@@ -274,7 +402,7 @@ async function checkAll({
   inspect = modsource.inspect,
   getJson = modsource.json,
 } = {}) {
-  const manifest = await getJson(`${BASE}/manifest.json`);
+  const manifest = await loadList(getJson);
   if (!Array.isArray(manifest?.addons) || !manifest.addons.length)
     throw new Error(
       'The FUSAM list is empty or looks different than expected.',
@@ -332,6 +460,7 @@ async function checkAll({
     w.lastCheck = Date.now();
   });
 
+  findings.push(...(await checkNews(entries)));
   for (const f of findings) await announce(f);
   if (first) {
     const n = Object.keys(state().mods || {}).length;
@@ -365,6 +494,16 @@ const fetchChannel = id => client?.channels.fetch(id).catch(() => null);
 
 /** The warning the way members see it. */
 function publicCard(f) {
+  if (f.kind === 'fix')
+    return ui.card({
+      title: `🛠️ Security fix: ${f.name}`,
+      color: ui.COLORS.primary,
+      text:
+        (f.note ? `${f.note}\n\n` : '') +
+        'The people behind this BC mod fixed a security problem.\n\n' +
+        '**What to do:** reload BC, so you get the newest version.',
+      footer: ui.NO_GUARANTEE,
+    });
   const cleared = f.status === 'cleared';
   const help = features.on('hacked')
     ? '\n\nUsed it already and something feels off? `/hacked` helps you, only you can see it.'
@@ -377,9 +516,9 @@ function publicCard(f) {
         ? ui.COLORS.danger
         : ui.COLORS.warning,
     text: cleared
-      ? `${f.note ? `${f.note}\n\n` : ''}As far as we can tell, you can use this mod again.`
+      ? `${f.note ? `${f.note}\n\n` : ''}As far as we can tell, you can use this mod again. Reload BC first, so you get the newest version.`
       : (f.note ? `${f.note}\n\n` : '') +
-        `After its last update this BC mod:\n${f.signs.map(s => `• ${s}`).join('\n')}\n\n` +
+        `${f.kind === 'report' ? 'This BC mod' : 'After its last update this BC mod'}:\n${f.signs.map(s => `• ${s}`).join('\n')}\n\n` +
         '**What to do:** switch it off in FUSAM and reload BC, until there’s an all-clear here.' +
         help,
     footer: cleared
@@ -388,6 +527,30 @@ function publicCard(f) {
         ? `Found automatically, a person is still checking it. ${ui.NO_GUARANTEE}`
         : `Better safe than sorry. ${ui.NO_GUARANTEE}`,
   });
+}
+
+// Titles come from strangers: no links, pings or formatting from them
+const plain = s =>
+  s
+    .replace(/:\/\//g, ' ')
+    .replace(/[`*_~|<>@[\]()\\#]/g, ' ')
+    .replace(/\s+/g, ' ');
+
+/** What's behind a piece of security news, only for the maintainer. */
+function newsText(f) {
+  const lines = f.news.map(
+    n =>
+      `• ${plain(n.title).slice(0, 120)} (<t:${Math.floor(n.at / 1000)}:R>)${n.url ? `\n  <${n.url}>` : ''}`,
+  );
+  if (f.kind === 'fix') {
+    const changed = state().mods?.[f.key]?.changedAt;
+    lines.push(
+      changed && changed >= Math.min(...f.news.map(n => n.at))
+        ? '📦 I’ve seen a new version in FUSAM since then.'
+        : '📦 I haven’t seen a new version in FUSAM since then. Maybe it isn’t out yet, or it was already there when I started.',
+    );
+  }
+  return `${lines.join('\n')}\n`;
 }
 
 /** The DM to the maintainer: details, a preview and what to do with it. */
@@ -411,10 +574,28 @@ function findingDm(f, { confirm = false } = {}) {
         ]
       : f.status === 'posted'
         ? [
-            button('clear', '✅ All-clear', ButtonStyle.Success),
+            ...(f.kind === 'fix'
+              ? []
+              : [button('clear', '✅ All-clear', ButtonStyle.Success)]),
             button('note', '✏️ Own sentence'),
           ]
         : [];
+  // A fix for something we warned about: the all-clear is one click away
+  const warning =
+    f.kind === 'fix' &&
+    !confirm &&
+    openWarnings().find(w => modId(w.key) === modId(f.key));
+  if (warning)
+    buttons.push(
+      new ButtonBuilder()
+        .setCustomId(`modcheck:clear:${warning.id}`)
+        .setLabel('✅ All-clear for the warning')
+        .setStyle(ButtonStyle.Success),
+    );
+  const title = {
+    fix: '🛠️ **Security fix',
+    report: `${f.level === 'critical' ? '🔴' : '🟠'} **Security problem`,
+  }[f.kind];
   const status = {
     open: 'Not posted yet. This is what the Nest would see:',
     posted: f.auto ? '📢 **Posted automatically.**' : '📢 **Posted.**',
@@ -423,7 +604,8 @@ function findingDm(f, { confirm = false } = {}) {
   }[f.status];
   return {
     content:
-      `${f.level === 'critical' ? '🔴 **Critical' : '🟠 **Notable'}: ${f.name}**\n` +
+      `${title || (f.level === 'critical' ? '🔴 **Critical' : '🟠 **Notable')}: ${f.name}**\n` +
+      (f.news ? newsText(f) : '') +
       `Code: <${f.source}>${f.repository ? `\nProject: <${f.repository}>` : ''}\n\n${confirm ? '**Really ping everyone?**' : status}`,
     embeds: [publicCard(f)],
     components: buttons.length
@@ -675,4 +857,5 @@ module.exports = {
   sendDigest,
   search,
   info,
+  warnAbout,
 };

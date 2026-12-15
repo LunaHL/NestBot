@@ -225,7 +225,7 @@ const CATEGORIES = [
       {
         name: '🛡️ Mod watcher',
         feature: 'modcheck',
-        text: 'NestBot compares every mod in FUSAM with its last version every 6 hours. If an update looks dangerous, there’s a warning in the mod channel; the pinned board there shows what to switch off right now. It’s only a helper, no guarantee: no warning doesn’t mean “safe”.',
+        text: 'NestBot compares every mod in FUSAM with its last version every 6 hours. If an update looks dangerous, there’s a warning in the mod channel; the pinned board there shows what to switch off right now. It also notices when a mod fixes a security problem. Heard that a mod is unsafe? Look it up with `/modcheck` and press “Report / ask about it”. It’s only a helper, no guarantee: no warning doesn’t mean “safe”.',
       },
     ],
   },
@@ -418,7 +418,7 @@ const COMMANDS = {
   },
   modcheck: {
     explain:
-      'Check a BC mod by name, or any script by its link (GitHub, GitLab, Gist, Greasy Fork or the file itself). Only you see the answer; then you pick: show it to everyone, keep it private or ask for a closer look. Only works in the mod channel. The script is only read, never run. Only a helper, no guarantee.',
+      'Check a BC mod by name, or any script by its link (GitHub, GitLab, Gist, Greasy Fork or the file itself). Only you see the answer; then you pick: show it to everyone, keep it private, or report it / ask for a closer look (with a text if you like, sent by DM with your name). Only works in the mod channel. The script is only read, never run. Only a helper, no guarantee.',
     tips: 'Admins: channel and automatic warnings are in `/settings mods`.',
   },
   hacked: {

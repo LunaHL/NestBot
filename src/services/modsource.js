@@ -198,4 +198,85 @@ async function checkLink(link) {
   return { ...r, more: r.more || skipped > 0 };
 }
 
-module.exports = { resolveLink, inspect, checkLink, json, sha };
+//* What the projects themselves say
+
+const unescapeXml = s =>
+  s
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&');
+
+/** "owner/name" of a GitHub project, or null. */
+function githubPath(repository) {
+  const m = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)/.exec(repository || '');
+  return m ? m[1].replace(/\.git$/, '') : null;
+}
+
+/**
+ * The titles of a project's latest changes: [{ id, title, url, at }].
+ * From its public feed, which doesn't count towards GitHub's API limit.
+ * shortcut: only the newest 20 to 40, enough unless a project makes more in 6 hours
+ */
+async function projectChanges(repository, { fetch = safeFetch } = {}) {
+  const gh = githubPath(repository);
+  const address = gh
+    ? `https://github.com/${gh}/commits.atom`
+    : /^https:\/\/(?:gitlab\.com|gitgud\.io)\/[\w.-]+\/[\w./-]+$/.test(
+          repository,
+        )
+      ? `${repository.replace(/\/$|\.git\/?$/g, '')}/-/commits/HEAD?format=atom`
+      : null;
+  if (!address) return [];
+  const { body } = await fetch(address, { maxBytes: 2 * MB });
+  const between = (s, from, to) => {
+    const start = s.indexOf(from);
+    const open = start < 0 ? -1 : s.indexOf('>', start);
+    const end = open < 0 ? -1 : s.indexOf(to, open);
+    return end < 0 ? '' : s.slice(open + 1, end).trim();
+  };
+  return body
+    .toString('utf8')
+    .split('<entry>')
+    .slice(1, 41)
+    .map(e => {
+      const id = between(e, '<id', '</id>').split('/').pop();
+      return {
+        id,
+        title: unescapeXml(between(e, '<title', '</title>')).slice(0, 200),
+        url:
+          /<link[^>]{0,200}href="(https:[^"\s<>]{1,200})"/.exec(e)?.[1] || '',
+        at: Date.parse(between(e, '<updated', '</updated>')) || 0,
+      };
+    })
+    .filter(e => e.id && e.title);
+}
+
+/** New public problem reports in all these GitHub projects, in one request. */
+async function newIssues(repositories, since) {
+  const repos = [...new Set(repositories.map(githubPath).filter(Boolean))];
+  if (!repos.length) return [];
+  const q = `is:issue created:>=${new Date(since).toISOString().slice(0, 10)} ${repos.map(r => `repo:${r}`).join(' ')}`;
+  const { items = [] } = await json(
+    `https://api.github.com/search/issues?per_page=100&q=${encodeURIComponent(q)}`,
+  );
+  return items.map(i => ({
+    id: `issue${i.id}`,
+    title: String(i.title).slice(0, 200),
+    url: String(i.html_url),
+    at: Date.parse(i.created_at) || 0,
+    repo: githubPath(i.html_url),
+  }));
+}
+
+module.exports = {
+  resolveLink,
+  inspect,
+  checkLink,
+  json,
+  sha,
+  githubPath,
+  projectChanges,
+  newIssues,
+};

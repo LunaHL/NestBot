@@ -60,8 +60,8 @@ anything to do.
 |---|---|
 | `scoreboard.js` | After midnight: posts yesterday's NestWord and Puzzle results to `SCOREBOARD_CHANNEL_ID` |
 | `pictracker.js` | Counts images in the tracked channel; at the end of each week posts the leaderboard and pays rewards |
-| `modwatch.js` | 🛡️ BC mod watcher: checks all FUSAM mods every 6 hours, compares, findings by DM, warnings, status board |
-| `modsource.js` | From a link to the actual script files (GitHub, Gist, GitLab, Greasy Fork), downloads them and what they load |
+| `modwatch.js` | 🛡️ BC mod watcher: checks all FUSAM mods every 6 hours, compares, security fixes and reports, findings by DM, warnings (also by hand), status board |
+| `modsource.js` | From a link to the actual script files (GitHub, Gist, GitLab, Greasy Fork), downloads them and what they load; titles of a project's public changes and problem reports |
 | `modscan.js` | Reads mod code for patterns (login, hidden addresses …) in its own thread with time and memory limits; never runs it |
 | `maintainer.js` | DMs to `MAINTAINER_ID`: the weekly backup ZIP, bad errors (`reportError`, deduplicated and limited) and the crash report after a restart (`recordCrash`) |
 | `cleanup.js` | Every hour: moves NestWord days and past puzzles older than 7 days, and tournaments finished 30+ days ago, into the archive. Removes expired gags |
