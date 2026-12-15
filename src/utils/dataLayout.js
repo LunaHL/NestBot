@@ -60,6 +60,7 @@ const LAYOUT = {
     'holidaysOn',
     'seasonTest',
   ],
+  mods: ['modwatch'], // 🛡️ what the BC mods looked like at the last check, findings
   settings: [
     'settings', // channels, roles, timings set with /settings
     'features', // /settings features overrides

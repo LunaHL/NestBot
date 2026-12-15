@@ -27,6 +27,7 @@ chat with by pinging `@NestBot`.
 | 🎄 **Christmas & Easter** | Dec 1–26: `/christmas` advent calendar, Secret Santa, snowballs, the server tree, holiday drinks, New Year post. Easter: egg hunt in the chat, 🐰 Bunny Girl outfit, `/easter` egg painting. Admins can test them any time (`/settings holidays test:`) (off) |
 | 🎃 **Halloween** | Only on October 31: `/trickortreat`, spooky drinks, haunted loot drops (off) |
 | ❓ **Help** | `/help` explains everything in Discord, with categories and a command search; ask @NestBot; pinned hub menu (off); right-click a member → Apps (off); tips after commands (off) |
+| 🛡️ **BC safety** | Mod watcher for Bondage Club mods with warnings, `/modcheck`, `/hacked` (off) |
 | 🛠️ **Admin** | `/settings` and `/admin` (shop, wheel, puzzle, NestWord, coins, birthdays, tournaments), hidden from regular members |
 
 ## Switching features on/off

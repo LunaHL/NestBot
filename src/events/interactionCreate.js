@@ -18,8 +18,11 @@ const EXTRA_FEATURES = { hub: 'hub', usermenu: 'usermenu' };
 const features = () => require('../services/features');
 const maintainer = () => require('../services/maintainer');
 // "by Luna in #general", for error DMs
-const where = i =>
-  `by ${i.user?.username || '?'}${i.channel?.name ? ` in #${i.channel.name}` : ''}`;
+// Commands with `private: true` (/hacked) promise that nobody finds out
+const where = (i, command) =>
+  command?.private
+    ? 'private command'
+    : `by ${i.user?.username || '?'}${i.channel?.name ? ` in #${i.channel.name}` : ''}`;
 const switchedOff = interaction =>
   interaction
     .reply({ content: '🔒 That’s switched off right now.', flags: 64 })
@@ -59,7 +62,7 @@ module.exports = async function onInteraction(interaction) {
     } catch (e) {
       console.error(`❌ Button ${interaction.customId} failed:`, e);
       maintainer().reportError(
-        `Button ${String(interaction.customId).split(':').slice(0, 2).join(':')} failed (${where(interaction)})`,
+        `Button ${String(interaction.customId).split(':').slice(0, 2).join(':')} failed (${where(interaction, command)})`,
         e,
       );
       const msg = {
@@ -93,7 +96,7 @@ module.exports = async function onInteraction(interaction) {
   } catch (error) {
     console.error(`❌ /${interaction.commandName} failed:`, error);
     maintainer().reportError(
-      `/${interaction.commandName} failed (${where(interaction)})`,
+      `/${interaction.commandName} failed (${where(interaction, command)})`,
       error,
     );
     // If the command already replied, reply() would throw again

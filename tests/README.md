@@ -39,6 +39,7 @@ test via `run.js`.
 
 - `birthdays.test.js`: typed dates, the list, the daily card, 🎉 wishes,
   coins, the birthday role and the reminder
+- `mods.test.js`: BC mod watcher, warnings and buttons, `/modcheck` (no network: made-up mods), blocked addresses, `/hacked` stays private
 - `suggestions.test.js`: ideas, 👍/👎 votes, admin status, DM to the author
 
 - `reminders.test.js`: DMs only for unfinished puzzle / NestWord / daily coins, once a day

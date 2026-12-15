@@ -35,6 +35,8 @@ const FEATURES = {
   remind: { emoji: '⏰', label: 'Reminders', group: 'a' },
   suggest: { emoji: '💡', label: 'Ideas (/suggest)', group: 'a' },
   pictures: { emoji: '📸', label: 'Picture leaderboard', group: 'a' },
+  modcheck: { emoji: '🛡️', label: 'BC mod watcher', group: 'b' },
+  hacked: { emoji: '🔒', label: 'Hacked help (/hacked)', group: 'b' },
   ai: { emoji: '🤖', label: 'NestBot AI', group: 'b' },
   watch: { emoji: '🍿', label: 'Movie nights', group: 'b' },
   watchlist: { emoji: '📝', label: 'Watchlists', group: 'b' },

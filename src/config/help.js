@@ -215,6 +215,21 @@ const CATEGORIES = [
     ],
   },
   {
+    id: 'safety',
+    emoji: '🛡️',
+    name: 'BC safety',
+    visible: () => on('modcheck') || on('hacked'),
+    intro: 'Protection against hacked or malicious Bondage Club mods.',
+    commands: ['modcheck', 'hacked'],
+    features: [
+      {
+        name: '🛡️ Mod watcher',
+        feature: 'modcheck',
+        text: 'NestBot compares every mod in FUSAM with its last version every 6 hours. If an update looks dangerous, there’s a warning in the mod channel; the pinned board there shows what to switch off right now. It finds known patterns, so no warning doesn’t mean “safe”.',
+      },
+    ],
+  },
+  {
     id: 'halloween',
     emoji: '🎃',
     name: 'Halloween',
@@ -400,6 +415,15 @@ const COMMANDS = {
     explain:
       '`/birthday set date:` saves your birthday, typed however you like (“24.12.”, “Dec 24”; a year is optional and only used for “turns 25”). `list` shows who’s next, `remove` deletes yours. On the day NestBot posts a card in the birthday channel: you get coins (and a birthday role, if the server has one), and everyone can press 🎉 to send wishes (+5 coins for you each). The day before there’s a little reminder.',
     tips: 'Admins: `/admin birthday add-for` (also for people who aren’t on the server), `remove-for`, `announce`; time, coins, role and reminder in `/settings birthdays`.',
+  },
+  modcheck: {
+    explain:
+      'Check a BC mod by name, or any script by its link (GitHub, GitLab, Gist, Greasy Fork or the file itself). Only you see the answer; then you pick: show it to everyone, keep it private or ask for a closer look. Only works in the mod channel. The script is only read, never run.',
+    tips: 'Admins: channel and automatic warnings are in `/settings mods`.',
+  },
+  hacked: {
+    explain:
+      'Your BC account or a mod seems hacked? Step-by-step help, here or by DM. Only you see it, admins don’t, and nothing is saved. If you want, it asks a person to write to you.',
   },
   suggest: {
     explain:

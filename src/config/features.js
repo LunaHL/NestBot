@@ -29,6 +29,8 @@ module.exports = {
   remind: false, // ⏰ Reminders by DM (/remind)
   suggest: false, // 💡 Ideas: /suggest and the ideas channel
   pictures: false, // 📸 Picture leaderboard
+  modcheck: false, // 🛡️ BC mod watcher, warnings and /modcheck
+  hacked: false, // 🔒 /hacked: private first aid
   ai: false, // 🤖 NestBot AI: chatting with @NestBot and /ai
   watch: false, // 🍿 Movie nights
   watchlist: false, // 📝 Watchlists

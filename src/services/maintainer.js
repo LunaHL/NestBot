@@ -158,6 +158,8 @@ function startMaintainer(c) {
 db.onError((where, err) => reportError(where, err));
 
 module.exports = {
+  maintainerId,
+  dm,
   startMaintainer,
   reportError,
   recordCrash,

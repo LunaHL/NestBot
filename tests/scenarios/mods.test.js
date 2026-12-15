@@ -1,0 +1,386 @@
+// Scenario test: the BC mod watcher, /modcheck, its DM buttons and /hacked.
+// No network: the FUSAM list and the mods are made up here.
+// Run: node tests/scenarios/mods.test.js
+const assert = require('assert');
+const F = require('./fakes');
+const { load, run, click, submit, text, client, general, dms, db } = F;
+process.env.MAINTAINER_ID = 'admin';
+
+const features = load('services/features');
+const modwatch = load('services/modwatch');
+const modsource = load('services/modsource');
+const { scan, scanFile, verdict } = load('services/modscan');
+const { checkUrl, isPublicIp } = load('utils/safeFetch');
+const maintainer = load('services/maintainer');
+
+const mod = (over = {}) => ({
+  flags: {},
+  hosts: ['a.github.io'],
+  versions: ['1.0.0'],
+  hash: 'h1',
+  missing: [],
+  files: 1,
+  ...over,
+});
+const addon = (id, source) => ({
+  id,
+  name: `${id} Mod`,
+  author: 'Someone',
+  versions: [{ distribution: 'stable', source }],
+});
+
+(async () => {
+  //* Reading code
+  let r = scan('fetch("https://a.example.com/x");');
+  assert.deepEqual(r.hosts, ['a.example.com']);
+  assert.equal(verdict(r.flags), 'grey');
+  r = scan('let p = ElementValue("InputPassword"); fetch(url, { body: p })');
+  assert.ok(r.flags.loginSend);
+  assert.equal(verdict(r.flags), 'red');
+  r = scan(`ElementValue("InputPassword");${' '.repeat(5000)}fetch(url)`);
+  assert.ok(r.flags.login && !r.flags.loginSend, 'far apart: not connected');
+  for (const hidden of [
+    'x = "ht" + "tps://" + "evil.example.com"',
+    'x = "\\x68\\x74tps://evil.example.com"',
+    `x = atob("${Buffer.from('https://evil.example.com/').toString('base64')}")`,
+    `x = String.fromCharCode(${[...'https://evil.example.com'].map(c => c.charCodeAt()).join(', ')})`,
+  ]) {
+    r = scan(hidden);
+    assert.ok(r.hosts.includes('evil.example.com'), hidden);
+    assert.ok(r.flags.hiddenHosts, hidden);
+  }
+  assert.ok(
+    !scan('x = "https:\\/\\/a.example.com"').flags.hiddenHosts,
+    'JSON style isn’t hiding',
+  );
+  assert.deepEqual(scan('import { a } from "./part.js"').refs, ['./part.js']);
+  const hook = 'fetch("https://discord.com/api/webhooks/1/x");';
+  assert.equal(verdict(scan(hook).flags), 'orange', 'often just bug reports');
+  // The thread answers like the function
+  assert.ok((await scanFile(Buffer.from('eval(x)'))).flags.evalCode);
+
+  //* Addresses the bot must never open
+  for (const ip of [
+    '127.0.0.1',
+    '10.1.2.3',
+    '169.254.169.254',
+    '192.168.0.1',
+    '172.20.0.1',
+    '::1',
+    'fe80::1',
+    'fd00::1',
+    '::ffff:127.0.0.1',
+    '2002:7f00:1::',
+    '64:ff9b::7f00:1',
+  ])
+    assert.equal(isPublicIp(ip), false, ip);
+  for (const ip of ['1.1.1.1', '185.199.108.153', '2606:50c0:8000::153'])
+    assert.equal(isPublicIp(ip), true, ip);
+  for (const bad of [
+    'http://a.com/x.js',
+    'file:///etc/passwd',
+    'https://127.0.0.1/',
+    'https://[::1]/',
+    'https://2130706433/',
+    'https://u:p@a.com/',
+    'https://a.com:8443/',
+    'nope',
+  ])
+    assert.throws(() => checkUrl(bad), bad);
+  await assert.rejects(
+    modsource.inspect(['https://localhost/x.js']),
+    /public internet/,
+  );
+  assert.deepEqual(
+    (await modsource.resolveLink('https://github.com/o/r/blob/main/dist/a.js'))
+      .urls,
+    ['https://raw.githubusercontent.com/o/r/main/dist/a.js'],
+  );
+
+  //* Following and adding up files
+  const files = {
+    'https://m.example.com/a.js': 'import "./b.js"; "https://one.example.com"',
+    'https://m.example.com/b.js':
+      'import "./a.js"; eval(x); "https://two.example.com"',
+  };
+  const fetchFake = async url => {
+    if (!files[url]) throw new Error('404');
+    return { url, body: Buffer.from(files[url]), type: 'text/javascript' };
+  };
+  r = await modsource.inspect(['https://m.example.com/a.js'], {
+    fetch: fetchFake,
+  });
+  assert.equal(r.files, 2, 'follows imports, no endless loop');
+  assert.deepEqual(r.hosts, ['one.example.com', 'two.example.com']);
+  await assert.rejects(
+    modsource.inspect(['https://x.example.com/a.zip'], {
+      fetch: async url => ({
+        url,
+        body: Buffer.from([80, 75, 0, 0]),
+        type: '',
+      }),
+    }),
+    /program or an archive/,
+  );
+
+  //* Comparing: one sign is notable, several together are critical
+  const base = {
+    source: 'https://a.github.io/m.js',
+    flags: {},
+    hosts: ['a.github.io'],
+  };
+  const level = (now, old = {}, o) =>
+    modwatch.compare({ ...base, ...old }, { ...base, ...now }, o).level;
+  assert.equal(level({}), null);
+  assert.equal(
+    level({ hosts: ['a.github.io', 'github.com'] }),
+    null,
+    'harmless link',
+  );
+  assert.equal(level({ hosts: ['evil.example.com'] }), 'notable');
+  assert.equal(
+    level({ source: 'https://b.github.io/m.js' }),
+    'notable',
+    'moving alone isn’t critical',
+  );
+  assert.equal(
+    level({ source: 'https://a.github.io/new.js' }),
+    null,
+    'same owner',
+  );
+  assert.equal(
+    level({ flags: { login: 1 }, hosts: ['evil.example.com'] }),
+    'critical',
+  );
+  assert.equal(
+    level({ source: 'https://b.github.io/m.js', flags: { evalCode: 1 } }),
+    'critical',
+  );
+  assert.equal(
+    level({ flags: { hiddenHosts: 1 }, hosts: ['evil.example.com'] }),
+    'critical',
+  );
+  assert.equal(
+    level({ flags: { login: 3 } }, { flags: { login: 3 } }),
+    null,
+    'always did that',
+  );
+  assert.equal(
+    level({ flags: { login: 1 } }, {}, { projectQuiet: true }),
+    'critical',
+  );
+  assert.notEqual(
+    modwatch.ownerOf('https://raw.githubusercontent.com/a/r/main/x.js'),
+    modwatch.ownerOf('https://raw.githubusercontent.com/b/r/main/x.js'),
+  );
+
+  //* Off = invisible, then on
+  modwatch.startModwatch(client); // still off: the job must not check anything
+  let out = await run('modcheck', null, { mod: 'WCE' });
+  assert.ok(text(out).includes('switched off'));
+  features.set('modcheck', true);
+  features.set('hacked', true);
+  out = await run('modcheck', null, { mod: 'WCE' });
+  assert.ok(text(out).includes('no mod channel yet'));
+  maintainer.startMaintainer(client);
+  dms.length = 0;
+
+  //* First check: only remembers
+  let addons = [
+    addon('WCE', 'https://w.example.com/wce.js'),
+    addon('LSCG', 'https://l.github.io/l.js'),
+  ];
+  let state = {
+    'https://w.example.com/wce.js': mod(),
+    'https://l.github.io/l.js': mod(),
+  };
+  const check = () =>
+    modwatch.check({
+      getJson: async () => ({ addons }),
+      inspect: async ([url]) => {
+        if (state[url] instanceof Error) throw state[url];
+        return structuredClone(state[url] || mod());
+      },
+    });
+  await check();
+  assert.ok(text(dms).includes('3 of 3'), 'the mods and FUSAM itself');
+  dms.length = 0;
+
+  await run('settings', 'mods', { channel: general }, 'admin');
+  const boardMsg = general.sent.at(-1);
+  assert.ok(text(boardMsg.payload).includes('no warnings') && boardMsg.pinned);
+  const inChannel = opts => run('modcheck', null, opts);
+
+  // Nothing changed / a normal update: silence
+  await check();
+  state['https://l.github.io/l.js'] = mod({ hash: 'h2', versions: ['1.0.1'] });
+  await check();
+  assert.equal(dms.length, 0);
+  assert.equal(general.sent.length, 1);
+
+  //* Critical, autopost off: only the maintainer
+  state['https://w.example.com/wce.js'] = mod({
+    hash: 'bad',
+    flags: { login: 2, send: 1 },
+    hosts: ['a.github.io', 'evil.example.com'],
+  });
+  await check();
+  assert.equal(dms.length, 1);
+  assert.equal(dms[0].to, 'admin');
+  assert.ok(
+    text(dms[0]).includes('Critical') &&
+      text(dms[0]).includes('evil.example.com'),
+  );
+  assert.equal(general.sent.length, 1, 'nothing posted by itself');
+  await check();
+  assert.equal(dms.length, 1, 'reported once');
+
+  // Only the maintainer may press the buttons
+  out = await click('modcheck:post:1', 'b');
+  assert.ok(text(out).includes('isn’t for you'));
+  assert.equal(general.sent.length, 1);
+  await submit('modcheck:notesave:1', 'admin', {
+    note: 'I’m asking the author.',
+  });
+  out = await click('modcheck:ping:1', 'admin');
+  assert.ok(text(out).includes('Really ping everyone'));
+  assert.equal(general.sent.length, 1, 'asks first');
+  await click('modcheck:pingyes:1', 'admin');
+  const warning = general.sent.at(-1);
+  assert.equal(warning.payload.content, '@everyone');
+  assert.deepEqual(warning.payload.allowedMentions, { parse: ['everyone'] });
+  assert.ok(text(warning.payload).includes('I’m asking the author.'));
+  assert.ok(
+    text(boardMsg.payload).includes('be careful'),
+    'the board turns red',
+  );
+  const count = general.sent.length;
+  await click('modcheck:pingyes:1', 'admin');
+  assert.equal(general.sent.length, count, 'a second click doesn’t ping again');
+
+  out = await inChannel({ mod: 'WCE' });
+  assert.ok(text(out).includes('There’s a warning') && out[0].flags === 64);
+
+  await click('modcheck:clear:1', 'admin');
+  assert.ok(text(warning.payload).includes('All clear'));
+  assert.ok(text(general.sent.at(-1).payload).includes('All clear'));
+  assert.ok(!general.sent.at(-1).payload.content, 'no ping for the all-clear');
+  assert.ok(text(boardMsg.payload).includes('no warnings'));
+
+  //* Notable: never posted by itself; critical is, when allowed
+  await run('settings', 'mods', { autopost: 'everyone' }, 'admin');
+  dms.length = 0;
+  let before = general.sent.length;
+  state['https://l.github.io/l.js'] = mod({
+    hash: 'h3',
+    hosts: ['a.github.io', 'new.example.com'],
+  });
+  await check();
+  assert.equal(general.sent.length, before);
+  assert.ok(text(dms).includes('Notable'));
+  await click('modcheck:ignore:2', 'admin');
+  state['https://l.github.io/l.js'] = mod({
+    hash: 'h4',
+    flags: { webhook: 1, login: 1 },
+  });
+  await check();
+  assert.equal(general.sent.length, before + 1);
+  assert.equal(general.sent.at(-1).payload.content, '@everyone');
+  assert.ok(text(general.sent.at(-1).payload).includes('Found automatically'));
+
+  //* A mod that can't be loaded keeps its old state
+  state['https://l.github.io/l.js'] = new Error('503');
+  dms.length = 0;
+  await check();
+  assert.equal(
+    db.read(d => d.modwatch.mods['LSCG/stable'].hash),
+    'h4',
+  );
+  assert.equal(dms.length, 0);
+
+  //* New and removed mods: small stuff, once a day
+  addons = [addons[0], addon('NEW', 'https://n.example.com/n.js')];
+  await check();
+  await modwatch.sendDigest();
+  assert.ok(
+    text(dms).includes('is new in FUSAM') &&
+      text(dms).includes('no longer in FUSAM'),
+  );
+  const sent = dms.length;
+  await modwatch.sendDigest();
+  assert.equal(dms.length, sent);
+
+  //* /modcheck with a link: private, then shown or sent on
+  modsource.checkLink = async () => ({
+    ...mod({ flags: { evalCode: 1 } }),
+    more: false,
+  });
+  const buttonId = (o, action) =>
+    o
+      .at(-1)
+      .components[0].toJSON()
+      .components.find(c => c.custom_id.startsWith(`modcheck:${action}:`))
+      .custom_id;
+  before = general.sent.length;
+  out = await inChannel({ mod: 'https://x.example.com/a.js' });
+  assert.ok(text(out).includes('Needs a closer look'));
+  assert.equal(general.sent.length, before, 'private first');
+  assert.ok(
+    text(await click(buttonId(out, 'show'), 'b')).includes('too old'),
+    'not someone else’s',
+  );
+  dms.length = 0;
+  await click(buttonId(out, 'ask'), 'a');
+  assert.ok(dms[0].to === 'admin' && text(dms).includes('x.example.com'));
+  out = await inChannel({ mod: 'https://x.example.com/a.js' });
+  await click(buttonId(out, 'show'), 'a');
+  assert.equal(general.sent.length, before + 1);
+  for (let i = 0; i < 4; i++)
+    out = await inChannel({ mod: 'https://x.example.com/a.js' });
+  assert.ok(text(out).includes('a lot of links'));
+  out = await run('modcheck', null, { mod: 'WCE' }, 'a', { channelId: 'hub' });
+  assert.ok(text(out).includes('are checked in <#general>'));
+
+  //* /hacked: private, DMs, a person only on request
+  dms.length = 0;
+  F.MEMBERS.a.user.send = F.MEMBERS.a.send;
+  out = await run('hacked', null, {}, 'a', { channelId: 'hub' });
+  assert.equal(out[0].flags, 64);
+  await click('hacked:dm', 'a');
+  assert.ok(dms.length === 1 && dms[0].to === 'a');
+  for (let i = 1; i <= 6; i++)
+    assert.ok((await click(`hacked:step:${i}`, 'a'))[0].embeds);
+  F.MEMBERS.b.user.send = async () => {
+    throw new Error('Cannot send messages to this user');
+  };
+  assert.ok(text(await click('hacked:dm', 'b')).includes('still only for you'));
+  await click('hacked:person', 'a');
+  assert.ok(!dms.some(d => d.to === 'admin'), 'asks before telling anyone');
+  await click('hacked:personyes', 'a');
+  assert.equal(dms.filter(d => d.to === 'admin').length, 1);
+  assert.ok(
+    !JSON.stringify(db.read(d => d)).includes('"hacked:'),
+    'nothing saved',
+  );
+  // A crash doesn't give the person away
+  dms.length = 0;
+  const origError = console.error;
+  const logged = [];
+  console.error = (...a) => logged.push(a.map(String).join(' '));
+  client.commands.get('hacked').execute = async () => {
+    throw new Error('boom');
+  };
+  await run('hacked', null, {}, 'c');
+  console.error = origError;
+  await new Promise(done => setTimeout(done, 10));
+  assert.ok(text(dms).includes('/hacked failed (private command)'));
+  assert.ok(!/by c\b|#general/.test(text(dms) + logged.join()));
+
+  console.log(
+    '✅ Mods: scanning, watcher, warnings, /modcheck and /hacked work.',
+  );
+  process.exit(0);
+})().catch(e => {
+  console.error(e);
+  process.exit(1);
+});

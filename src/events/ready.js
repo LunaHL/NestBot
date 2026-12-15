@@ -35,6 +35,7 @@ module.exports = function onReady(client) {
   startPicTracker(client); // weekly picture leaderboard
   startCleanup(); // moves old data to the archive
   require('../services/maintainer').startMaintainer(client); // weekly backup DM, crash report
+  require('../services/modwatch').startModwatch(client); // checks all BC mods in FUSAM every 6 hours
   startHalloween(client); // Halloween announcement (Oct 31 only)
   // warns if the configured Gemini models don't exist
   if (require('../services/features').on('ai')) ai.checkModels();

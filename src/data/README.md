@@ -18,6 +18,7 @@ folder is set in [`src/utils/dataLayout.js`](../utils/dataLayout.js).
 | `social/` | birthdays, suggestions, reminders, NestBot's memories, AI mood |
 | `movies/` | movie nights (`watch`), watchlists, groups, series alerts, episode numbering |
 | `holidays/` | Christmas, Easter, Halloween, holiday stats |
+| `mods/` | what the BC mods looked like at the last check, findings, the status board |
 | `settings/` | `settings.json` (channels, roles, timings set with `/settings`), feature switches, hub/tips |
 | `other/` | Anything not listed in `dataLayout.js` yet (e.g. a new feature). Give it a folder there |
 

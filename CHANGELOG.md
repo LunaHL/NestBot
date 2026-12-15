@@ -1,5 +1,14 @@
 # NestBot Changelog
 
+## V 1.27 (December 2026)
+
+**New** (both off by default, switch on in `/settings features`)
+- 🛡️ **BC mod watcher:** checks every mod in FUSAM every 6 hours and compares it with the last version (new addresses, login access, hidden code, another source …). Findings go to the maintainer by DM with buttons: post, post with @everyone, own sentence, ignore, and later the all-clear. Several bad signs together are “critical” and can be posted right away (`/settings mods autopost:`, off by default). A pinned board in the mod channel shows the current warnings
+- 🔎 `/modcheck`: look up a mod or check the script behind a link, only in the mod channel. The answer is private, with buttons to show it to everyone or ask for a closer look
+- 🔒 `/hacked`: private first aid, step by step, here or by DM. Nothing is saved, and errors of this command are reported without name or channel
+- `/settings mods`: the mod channel and what happens with critical findings
+- Links from members are downloaded safely (https only, no internal addresses, size and time limits) and only read, never run
+
 ## V 1.26.2 (November 2026)
 
 **Fixed**

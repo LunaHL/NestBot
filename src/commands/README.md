@@ -118,6 +118,8 @@ Chatting with `@NestBot` isn't a command; it's handled in
 | `birthday.js` | `/birthday set` / `list` / `remove` | Save your birthday typed freely (“24.12.”, “Dec 24”, optional year for “turns 25”), upcoming birthdays (soonest first), remove yours |
 | | `/admin birthday add-for` / `remove-for` / `announce` 🔒 | Birthdays for others (also outside names), announce now |
 | `remind.js` | `/remind` | ⏰ Pick a time (or off) for 🧩 puzzle, 🟩 NestWord and 💰 daily coins: a DM at that time, only if it's not done yet. Also in the hub menu |
+| `modcheck.js` | `/modcheck mod:` | 🛡️ A BC mod from FUSAM (search while typing) or a link to a script; only in the mod channel (`/settings mods`). Private answer with **Show everyone / Keep it private / Ask for a closer look**. Also handles the buttons under the mod watcher's DMs |
+| `hacked.js` | `/hacked` | 🔒 Private first aid for a hacked BC account, step by step, here or by DM. `private: true`: errors are reported without name or channel |
 | `suggest.js` | `/suggest idea:` | 💡 Only in the ideas channel (`/settings channels suggestions:`). An idea for NestBot: posted as a card with 👍/👎 and a thread; admins set the status with ⚙️ (planned, in progress, done, declined), the author gets a DM. Without text: the most liked open ideas |
 
 📸 **Picture leaderboard** (no command): pictures in the picture channel are
@@ -150,6 +152,7 @@ from the command files, so they're always current.
 | | `/settings hub` 🔒 | `channel`: posts and pins the NestBot menu (buttons for daily, profile, leaderboards, shop, drinks, puzzle, NestWord, movie nights, watchlist, help; answers are private). `weekly`: “💡 Did you know?” there every Monday 18:00. `tips`: how often a private tip follows a command (off / rarely / sometimes / often). `post-now`: try the weekly post |
 | | `/settings channels` 🔒 | All posting channels in one place: puzzle (+ `puzzle-ping` role), Wordle app, birthdays, pictures. Empty = show them |
 | | `/settings features` 🔒 | Switch whole features on/off: two menus (“Economy, games & social”, “Movies, holidays & extras”), pick what is on. Saved in the database, works without restart. **↩️ Back to file defaults** returns to `config/features.js` |
+| | `/settings mods` 🔒 | 🛡️ Mod channel (warnings, status board, `/modcheck`) and `autopost`: what happens with critical findings (off / post / post + @everyone) |
 | | `/settings tools` 🔒 | One-off actions: pay missed Wordle results, reset this week's picture count, end all paid nicknames |
 
 ## 🍿 Movie nights

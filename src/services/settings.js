@@ -21,6 +21,8 @@ const DEFAULTS = {
   blindfoldRoleId: null, // 🙈 Blindfolded role (/settings blindfold)
   blindfoldChannelId: null, // 🕶️ in-the-dark channel
   nicknamePranks: true, // paid temporary nicknames (/shop, /settings nicknames)
+  modChannelId: null, // 🛡️ BC mod warnings and /modcheck (/settings mods)
+  modAutoPost: 'off', // critical findings without asking: off | post | everyone
   // Movie nights (/settings watch)
   watchChannelId: null, // #movies: calendar, cards, announcements
   watchCategoryId: null, // category for the temporary watch rooms

@@ -138,6 +138,7 @@ module.exports = {
     blindfold: 'blindfold',
     watch: 'watch',
     hub: 'hub',
+    mods: 'modcheck',
     holidays: () =>
       featureOn('christmas') || featureOn('easter') || featureOn('newyear'),
   },
@@ -215,6 +216,33 @@ module.exports = {
             .setName('suggestions')
             .setDescription('💡 Where /suggest ideas are posted for votes')
             .addChannelTypes(ChannelType.GuildText),
+        ),
+    )
+    .addSubcommand(sub =>
+      sub
+        .setName('mods')
+        .setDescription(
+          '🛡️ BC mod warnings. Leave everything empty to see the current settings',
+        )
+        .addChannelOption(o =>
+          o
+            .setName('channel')
+            .setDescription(
+              'Warnings and the status board go here, /modcheck only works here',
+            )
+            .addChannelTypes(ChannelType.GuildText),
+        )
+        .addStringOption(o =>
+          o
+            .setName('autopost')
+            .setDescription(
+              'Critical findings: post them without asking first?',
+            )
+            .addChoices(
+              { name: 'Off (the maintainer decides)', value: 'off' },
+              { name: 'Post right away', value: 'post' },
+              { name: 'Post right away and ping @everyone', value: 'everyone' },
+            ),
         ),
     )
     .addSubcommand(sub =>
@@ -601,6 +629,48 @@ module.exports = {
         )
         .setFooter({ text: 'Switch with /settings free enabled:' });
       return interaction.reply({ embeds: [embed], flags: 64 });
+    }
+
+    if (sub === 'mods') {
+      const channel = interaction.options.getChannel('channel');
+      const autopost = interaction.options.getString('autopost');
+      if (channel) setSetting(guildId, 'modChannelId', channel.id);
+      if (autopost) setSetting(guildId, 'modAutoPost', autopost);
+      const channelId = getSetting(guildId, 'modChannelId');
+      const maintainerId = require('../services/maintainer').maintainerId();
+      await interaction.reply({
+        embeds: [
+          new EmbedBuilder()
+            .setTitle('🛡️ BC mod warnings')
+            .setColor(0x5865f2)
+            .setDescription(
+              (maintainerId
+                ? `Findings go to <@${maintainerId}> by DM first.`
+                : '⚠️ `MAINTAINER_ID` is missing in `.env`, so nobody gets the findings by DM.') +
+                '\nThe bot needs **Pin Messages** there for the status board, and **Mention @everyone** for pings.',
+            )
+            .addFields(
+              {
+                name: 'Channel',
+                value: channelId ? `<#${channelId}>` : '– not set',
+                inline: true,
+              },
+              {
+                name: 'Critical findings',
+                value: {
+                  off: 'only by DM, the maintainer decides',
+                  post: 'posted right away',
+                  everyone: 'posted right away with @everyone',
+                }[getSetting(guildId, 'modAutoPost')],
+                inline: true,
+              },
+            ),
+        ],
+        flags: 64,
+        allowedMentions: { parse: [] },
+      });
+      if (channel) await require('../services/modwatch').refreshBoards();
+      return;
     }
 
     if (sub === 'channels') {

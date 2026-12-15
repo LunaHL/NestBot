@@ -282,6 +282,10 @@ Bunny hunt, wrapping presents, cookie baking, egg roulette, the shared snowman.
 ### 🎂 Server birthday
 - A cake card on the server's birthday; everyone gets a 🍰 slice (coins) by
   clicking. Stats about the server's year.
+- Dates (from the Discord IDs): the server was created on **Aug 15, 2025**,
+  the NestBot application on **Aug 19, 2025** (first code: Aug 24, 2025).
+  NestBot's own birthday could be a small extra: double coins for a day,
+  "NestBot is 1 year old" card.
 
 ### ☀️ Summer
 - 🍦 Ice cream menu and cold drinks, 🏖️ "vacation mode" (no streak loss while
@@ -312,6 +316,11 @@ Bunny hunt, wrapping presents, cookie baking, egg roulette, the shared snowman.
 **Fun moderation**
 - Per-person opt-out for pranks (costs a shield per day, or admins allow it)
 - Wheel with categories (light, medium, spicy) and weights
+
+**BC (Bondage Club)**
+- 📢 New BC version: NestBot checks once or twice a day whether `R(n+1)` exists
+  (one `HEAD` request, like the BC Toolkit) and posts the new address in a
+  channel, so everyone's bookmarks keep working. No bridge needed.
 
 **Everywhere**
 - `/settings` without a subcommand shows every setting on one page
