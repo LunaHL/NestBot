@@ -1,5 +1,10 @@
 # NestBot Changelog
 
+## V 1.29.1 (December 2026)
+
+**Fixed**
+- The search for possible holes asked for the same amount of free memory for every mod, so on the small server it often wouldn't have started. Now it depends on the size of the mod
+
 ## V 1.29 (December 2026)
 
 **New**

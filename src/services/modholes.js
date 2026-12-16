@@ -443,7 +443,10 @@ function scanHoles(code) {
  */
 function findHoles(buffer, { memoryMb = MEMORY_MB } = {}) {
   return new Promise((resolve, reject) => {
-    if (os.freemem() < (memoryMb + 90) * 1048576)
+    // Measured: 70 MB for a small mod, 140 for the biggest ones that fit
+    const need =
+      55 + Math.min(memoryMb + 10, 15 + (40 * buffer.length) / 1048576);
+    if (os.freemem() < need * 1048576)
       return reject(new Error('Not enough free memory right now.'));
     const child = fork(__filename, [], {
       env: { MODHOLES: '1' },
