@@ -4,6 +4,7 @@
 const crypto = require('crypto');
 const { safeFetch, checkUrl, FetchError } = require('../utils/safeFetch');
 const { scanFile } = require('./modscan');
+const { findHoles, TooBig } = require('./modholes');
 
 const MB = 1048576;
 const sha = data => crypto.createHash('sha256').update(data).digest('hex');
@@ -117,6 +118,7 @@ async function inspect(
     maxBytes = 25 * MB,
     fileBytes = 12 * MB,
     fetch = safeFetch,
+    each = null, // called with the content of every file
   } = {},
 ) {
   const todo = [...urls];
@@ -162,6 +164,7 @@ async function inspect(
     bytes += file.body.length;
     hashes.push(sha(file.body));
     const r = await scanFile(file.body);
+    if (each) await each(file.body);
     for (const [k, n] of Object.entries(r.flags))
       flags[k] = (flags[k] || 0) + n;
     r.hosts.forEach(h => hosts.add(h));
@@ -184,6 +187,27 @@ async function inspect(
     missing,
     more: todo.some(u => !seen.has(u)),
   };
+}
+
+/**
+ * Possible holes in these scripts and what they load (services/modholes.js).
+ * @returns {Promise<{ hits: { key, code }[], hash, unread: string|null }>}
+ * unread: why a part couldn't be searched
+ */
+async function searchHoles(urls, options) {
+  const hits = [];
+  let unread = null;
+  const { hash } = await inspect(urls, {
+    each: async body => {
+      try {
+        hits.push(...(await findHoles(body, options)));
+      } catch (e) {
+        unread = e instanceof TooBig ? e.message : 'couldn’t be read';
+        if (/free memory/.test(e.message)) throw e; // try again next time
+      }
+    },
+  });
+  return { hits, hash, unread };
 }
 
 /** Everything about a link someone wants checked. */
@@ -274,6 +298,7 @@ module.exports = {
   resolveLink,
   inspect,
   checkLink,
+  searchHoles,
   json,
   sha,
   githubPath,

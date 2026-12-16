@@ -109,7 +109,7 @@ function remember(result) {
 const warnButton = id =>
   new ButtonBuilder()
     .setCustomId(`modcheck:warn:${id}`)
-    .setLabel('🔴 Warn about this mod')
+    .setLabel('🔴 Warn about mods')
     .setStyle(ButtonStyle.Danger);
 
 function resultMessage(result) {
@@ -244,6 +244,30 @@ async function resultButton(interaction, action, token) {
   );
 }
 
+const warnForm = id =>
+  new ModalBuilder()
+    .setCustomId('modcheck:warnsend')
+    .setTitle('Warn about mods')
+    .addComponents(
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId('mods')
+          .setLabel('Which mods? Several with commas')
+          .setPlaceholder('LSCG, BC+, GGC')
+          .setStyle(TextInputStyle.Paragraph)
+          .setMaxLength(1500)
+          .setValue(id),
+      ),
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId('note')
+          .setLabel('Your own sentence (optional)')
+          .setStyle(TextInputStyle.Paragraph)
+          .setMaxLength(500)
+          .setRequired(false),
+      ),
+    );
+
 const noteForm = f =>
   new ModalBuilder()
     .setCustomId(`modcheck:notesave:${f.id}`)
@@ -261,8 +285,11 @@ const noteForm = f =>
     );
 
 // A new DM with the preview: it stays there for the all-clear later
-async function warn(interaction, id) {
-  const f = modwatch.warnAbout(id);
+async function warn(interaction) {
+  const f = modwatch.warnAbout(
+    interaction.fields.getTextInputValue('mods'),
+    interaction.fields.getTextInputValue('note'),
+  );
   const sent = f && (await maintainer.dm(modwatch.findingDm(f)));
   return interaction.reply(
     sent
@@ -272,19 +299,20 @@ async function warn(interaction, id) {
       : ui.fail(
           f
             ? 'I couldn’t send you a DM.'
-            : 'I don’t know that mod from FUSAM anymore.',
+            : 'There’s already a warning for that. The all-clear is in my older DM.',
         ),
   );
 }
 
 // Under the watcher's DMs: only for the maintainer
-async function findingButton(interaction, action, id) {
+async function findingButton(interaction, action, id, part) {
   if (
     !maintainer.maintainerId() ||
     interaction.user.id !== maintainer.maintainerId()
   )
     return interaction.reply(ui.fail('That button isn’t for you.'));
-  if (action === 'warn') return warn(interaction, id);
+  if (action === 'warn') return interaction.showModal(warnForm(id));
+  if (action === 'warnsend') return warn(interaction);
   let f = modwatch.getFinding(id);
   if (!f)
     return interaction.update({
@@ -320,20 +348,25 @@ async function findingButton(interaction, action, id) {
       );
     return;
   }
-  if (action === 'clear') {
+  if (action === 'clear' || action === 'clearsome') {
     await interaction.deferUpdate();
-    f = await modwatch.clear(id);
+    const only = interaction.values || (part && [part]);
+    f = await modwatch.clear(id, only ? only.map(Number) : null);
     return interaction.editReply(modwatch.findingDm(f));
   }
   return interaction.update(modwatch.findingDm(f));
 }
 
 async function handleComponent(interaction) {
-  const [, action, ...rest] = interaction.customId.split(':');
-  const id = rest.join(':');
+  const [, action, id, part] = interaction.customId.split(':');
   return ['show', 'keep', 'ask', 'asksend'].includes(action)
     ? resultButton(interaction, action, id)
-    : findingButton(interaction, action, action === 'warn' ? id : Number(id));
+    : findingButton(
+        interaction,
+        action,
+        action === 'warn' ? id : Number(id),
+        part,
+      );
 }
 
 module.exports = {

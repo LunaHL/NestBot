@@ -33,7 +33,7 @@ src/
 | Birthdays | `commands/birthday.js` | every 10 min | Announces today's birthdays and pays coins (once a day) |
 | Picture tracker | `services/pictracker.js` | every 30 min | When a week is over: posts the leaderboard and pays rewards |
 | Cleanup | `services/cleanup.js` | every hour | Moves old data into `data/archive/` |
-| Mod watcher | `services/modwatch.js` | every 30 min | Every 6 hours: compares all BC mods in FUSAM with last time, looks for security fixes and reports in their public projects; keeps the status board up to date |
+| Mod watcher | `services/modwatch.js` | every 30 min | Every 6 hours: compares all BC mods in FUSAM with last time, looks for security fixes and reports in their public projects and for possible holes in their code; keeps the status board up to date |
 | Halloween | `services/halloween.js` | every 30 min | On October 31: posts the Halloween announcement (once) |
 | Loot drops | `commands/lootdrop.js` | 3–8 times a day | Drops a coin pouch in a random channel |
 | AI model check | `services/ai.js` | once | Warns in the log if a configured Gemini model doesn't exist |

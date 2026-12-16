@@ -10,6 +10,7 @@ const features = load('services/features');
 const modwatch = load('services/modwatch');
 const modsource = load('services/modsource');
 const { scan, scanFile, verdict } = load('services/modscan');
+const { scanHoles, findHoles, TooBig } = load('services/modholes');
 const { checkUrl, isPublicIp } = load('utils/safeFetch');
 const maintainer = load('services/maintainer');
 
@@ -58,6 +59,45 @@ const addon = (id, source) => ({
   assert.equal(verdict(scan(hook).flags), 'orange', 'often just bug reports');
   // The thread answers like the function
   assert.ok((await scanFile(Buffer.from('eval(x)'))).flags.evalCode);
+
+  //* Possible holes: text from others that becomes HTML
+  const holes = code => scanHoles(code).map(h => h.key);
+  const item = 'item.Craft.Name';
+  for (const bad of [
+    `el.innerHTML = "<b>" + ${item} + "</b>"`,
+    `let h = "<b>"; h += ${item}; el.insertAdjacentHTML("beforeend", h)`,
+    `const { Name } = item.Craft; ChatRoomSendLocal(\`<i>\${Name}</i>\`)`,
+    `const say = t => ChatRoomSendLocal("<p>" + t); say(${item})`,
+    `function a(x) { b("<p>" + x) } function b(x) { el.innerHTML = x } a(${item})`,
+    `const tell = (t, safe = true) => ChatRoomSendLocal(safe ? escapeHtml(t) : t); tell(${item}, !1)`,
+    `el.innerHTML = list.map(i => \`<li>\${i.Craft.Name}</li>\`).join("")`,
+    `ChatRoomSendLocal(pick(lines)(${item}))`,
+    `ChatRoomMessage({ Type: "LocalMessage", Content: ${item} })`,
+  ])
+    assert.deepEqual(holes(bad).length, 1, bad);
+  for (const good of [
+    `el.textContent = ${item}`,
+    `el.innerHTML = escapeHtml(${item})`,
+    `el.innerHTML = "<b>" + DOMPurify.sanitize(${item})`,
+    `el.innerHTML = ${item}.replace(/</g, "&lt;")`,
+    `const tell = (t, safe = true) => ChatRoomSendLocal(safe ? escapeHtml(t) : t); tell(${item})`,
+    `el.innerHTML = "<b>" + Player.Name + item.Asset.Description`,
+    `ChatRoomSendLocal("Hello")`,
+  ])
+    assert.deepEqual(holes(good), [], good);
+  // Its own process, with limits
+  const buffer = text => Buffer.from(text);
+  assert.equal(
+    (await findHoles(buffer(`el.innerHTML = ${item}`)))[0].key,
+    'Craft.Name → innerHTML',
+  );
+  await assert.rejects(findHoles(buffer('<html>')), /Unexpected token/);
+  await assert.rejects(
+    findHoles(buffer('x = [{ a: 1 }, b(2)];\n'.repeat(90000)), {
+      memoryMb: 20,
+    }),
+    TooBig,
+  );
 
   //* Addresses the bot must never open
   for (const ip of [
@@ -241,6 +281,13 @@ const addon = (id, source) => ({
   let issues = [];
   modsource.projectChanges = async repo => changes[repo] || [];
   modsource.newIssues = async () => issues;
+  const spots = {}; // address → possible holes
+  let unread = null;
+  modsource.searchHoles = async ([url]) => ({
+    hits: spots[url] || [],
+    hash: (state[url] || mod()).hash,
+    unread,
+  });
   const check = () => modwatch.check();
   // Setting the channel starts it; until it's done /modcheck says so
   await run('settings', 'mods', { channel: general }, 'admin');
@@ -424,17 +471,25 @@ const addon = (id, source) => ({
     text(await click('modcheck:warn:WCE', 'b')).includes('isn’t for you'),
   );
   assert.equal(dms.length, 1);
-  await click(buttonId([dms.at(-1).payload], 'warn'), 'admin');
+  const warn = (mods, note = '') =>
+    submit('modcheck:warnsend', 'admin', { mods, note });
+  assert.ok(
+    text(await click(buttonId([dms.at(-1).payload], 'warn'), 'admin')).includes(
+      '"value":"WCE"',
+    ),
+    'a form with the mod filled in',
+  );
+  assert.ok(
+    text(await submit('modcheck:warnsend', 'b', { mods: 'WCE' })).includes(
+      'isn’t for you',
+    ),
+  );
+  await warn('WCE');
   assert.ok(text(dms.at(-1)).includes('known security problem'));
   assert.equal(general.sent.length, before, 'nothing posted yet');
   const warningId = buttonId([dms.at(-1).payload], 'post').split(':')[2];
   out = await run('modcheck', null, { mod: 'WCE' }, 'admin');
-  await click(buttonId(out, 'warn'), 'admin');
-  assert.equal(
-    buttonId([dms.at(-1).payload], 'post').split(':')[2],
-    warningId,
-    'one warning per mod',
-  );
+  assert.ok(buttonId(out, 'warn'));
   await click(`modcheck:post:${warningId}`, 'admin');
   assert.ok(text(general.sent.at(-1).payload).includes('Careful with WCE Mod'));
   assert.ok(
@@ -478,10 +533,89 @@ const addon = (id, source) => ({
   const fixCard = text(general.sent.at(-1).payload);
   assert.ok(fixCard.includes('reload BC') && fixCard.includes(NOTE));
   assert.ok(!fixCard.includes('XSS'), 'members don’t see how it worked');
-  await click(`modcheck:clear:${warningId}`, 'admin');
+  // Straight from the DM about the fix
+  await click(`modcheck:clear:${warningId}:0`, 'admin');
   assert.ok(text(general.sent.at(-1).payload).includes('All clear'));
   assert.ok(
     !text(await inChannel({ mod: 'WCE' })).includes('There’s a warning'),
+  );
+
+  // One warning for several mods, pasted from a chat, each with its all-clear
+  assert.deepEqual(
+    modwatch
+      .parseMods(
+        '• wce (fix sent)\nnew mod, Other_Thing.user.js (https://x.y/), WCE',
+      )
+      .map(m => [m.key, m.name]),
+    [
+      ['WCE/stable', 'WCE Mod'],
+      ['NEW/stable', 'NEW Mod'],
+      [null, 'Other_Thing.user.js'],
+    ],
+  );
+  before = general.sent.length;
+  await warn('WCE, NEW, Other_Thing', 'Stay safe!');
+  assert.ok(text(dms.at(-1)).includes('Not in FUSAM'));
+  const groupId = buttonId([dms.at(-1).payload], 'post').split(':')[2];
+  await click(`modcheck:post:${groupId}`, 'admin');
+  assert.equal(general.sent.length, before + 1, 'one message');
+  const group = general.sent.at(-1).payload;
+  for (const part of ['WCE Mod', 'NEW Mod', 'Other_Thing', 'Stay safe!', NOTE])
+    assert.ok(text(group).includes(part), part);
+  assert.ok(text(boardMsg.payload).includes('NEW Mod'));
+  assert.ok(
+    text(await inChannel({ mod: 'NEW' })).includes('There’s a warning'),
+  );
+  const dmCount = dms.length;
+  assert.ok(text(await warn('NEW')).includes('already a warning'));
+  assert.equal(dms.length, dmCount);
+  await click(`modcheck:clearsome:${groupId}`, 'admin', ['1']);
+  assert.ok(text(general.sent.at(-1).payload).includes('All clear: NEW Mod'));
+  assert.ok(text(general.sent.at(-2).payload).includes('~~NEW Mod~~'));
+  assert.ok(!text(boardMsg.payload).includes('NEW Mod'));
+  assert.ok(text(boardMsg.payload).includes('WCE Mod'));
+  assert.ok(
+    !text(await inChannel({ mod: 'NEW' })).includes('There’s a warning'),
+  );
+  await click(`modcheck:clear:${groupId}`, 'admin');
+  assert.ok(text(general.sent.at(-1).payload).includes('WCE Mod, Other_Thing'));
+  assert.ok(!text(general.sent.at(-1).payload).includes('NEW Mod'));
+  assert.ok(!text(boardMsg.payload).includes('WCE Mod'));
+
+  // Possible holes: a list the first time, then only new ones, never public
+  db.perform(d =>
+    Object.values(d.modwatch.mods).forEach(m => delete m.searched),
+  );
+  const hole = (key, code = 'el.innerHTML = secretSpot') => ({ key, code });
+  const wce = 'https://w.example.com/wce.js';
+  spots[wce] = [hole('Craft.Name → innerHTML')];
+  before = general.sent.length;
+  dms.length = 0;
+  await check();
+  assert.equal(dms.length, 1);
+  assert.ok(dms[0].payload.content.includes('WCE Mod**: 1'));
+  assert.ok(String(dms[0].payload.files[0].attachment).includes('secretSpot'));
+  await check();
+  assert.equal(dms.length, 1, 'searched once');
+  state[wce] = mod({ hash: 'h7', versions: ['2'] });
+  await check();
+  assert.equal(dms.length, 1, 'nothing new in the update');
+  state[wce] = mod({ hash: 'h8', versions: ['3'] });
+  spots[wce].push(hole('Content → innerHTML', 'x = `secretNew`'));
+  await check();
+  assert.equal(dms.length, 2);
+  assert.ok(text(dms[1]).includes('Possible hole: WCE Mod'));
+  assert.ok(dms[1].payload.content.includes("x = 'secretNew'"));
+  assert.ok(!dms[1].payload.content.includes('secretSpot'), 'only the new one');
+  assert.ok(!text(dms[1].payload.embeds).includes('secret'));
+  assert.equal(general.sent.length, before, 'nobody else is told');
+  state[wce] = mod({ hash: 'h9', versions: ['4'] });
+  spots[wce] = [];
+  await check();
+  assert.ok(
+    db
+      .read(d => d.modwatch.small.join())
+      .includes('looked like a hole are gone'),
   );
 
   // Someone reports a hole publicly

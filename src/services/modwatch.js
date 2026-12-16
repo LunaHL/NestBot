@@ -9,28 +9,41 @@
 // - security news: the titles of the mods' public changes and problem reports
 //   ("Fix XSS …"). Never posted by itself.
 // - known problems: the maintainer warns by hand (button under /modcheck), e.g.
-//   when someone told them about a hole that isn't fixed yet.
+//   when someone told them about holes that aren't fixed yet. One warning can
+//   be about several mods, each gets its own all-clear.
+// - possible holes: mistakes in good mods (services/modholes.js). One list the
+//   first time, then only what's new after an update. Only for the maintainer.
 // Only *changes* count: what a mod has always done is its normal.
 //
 // Nothing is run, only read (services/modscan.js). Stored are addresses,
-// counts and checksums, never the code and nothing about members.
+// counts and checksums, nothing about members and no code, except the few
+// characters that a finding shows the maintainer.
 //
 // Data: data.modwatch = { lastCheck, lastDigest, nextId,
 //   mods: { 'WCE/stable': { id, dist, name, author, repository, source, hash,
 //           flags, hosts, versions, missing, checkedAt, changedAt, failing } },
 //   findings: { id: { id, level, key, name, signs, at, status, note, auto,
 //               posts: [{ guildId, channelId, messageId }],
-//               kind: undefined (an update) | 'fix' | 'report' (known problem),
-//               news: [{ title, url, at }] (only shown to the maintainer) } },
+//               kind: undefined (an update) | 'fix' | 'report' (known problem)
+//                 | 'hole' (possible mistake in the code),
+//               mods: [{ key (null = not in FUSAM), name, cleared }] (reports),
+//               news: [{ title, url, at }], spots: [code] (both only shown to
+//               the maintainer) } },
 //   newsSeen: [id], listFailing: { since, told },
 //   small: [text], boards: { guildId: { channelId, messageId } } }
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+const {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  StringSelectMenuBuilder,
+} = require('discord.js');
 const db = require('../utils/db');
 const ui = require('../utils/ui');
 const { runEvery } = require('../utils/schedule');
 const { getSetting } = require('./settings');
 const features = require('./features');
 const maintainer = require('./maintainer');
+const modholes = require('./modholes');
 const modsource = require('./modsource');
 const { verdict, explain } = require('./modscan');
 
@@ -61,6 +74,9 @@ const openWarnings = () =>
     f => f.status === 'posted' && f.kind !== 'fix',
   );
 const modId = key => key.slice(0, key.lastIndexOf('/'));
+// The mods a finding is about (older ones and updates: just one)
+const modsOf = f => f.mods || [{ key: f.key, name: f.name }];
+const stillWarned = f => modsOf(f).filter(m => !m.cleared);
 
 function change(fn) {
   return db.perform(d => {
@@ -375,25 +391,143 @@ async function checkNews(entries) {
   return found;
 }
 
-/** The maintainer knows about a problem: a finding to post, or the open one. */
-function warnAbout(id) {
-  const mod = info(id);
+//* Possible holes in the code
+
+/**
+ * Search a mod's code for possible holes if that version wasn't searched yet.
+ * @returns {Promise<{ first: boolean, entry, spots: { key, code }[], unread } | { noMemory: true } | null>}
+ * first: never searched before, so all its spots are listed; else only new ones
+ */
+async function checkHoles(entry) {
+  const mod = state().mods?.[entry.key];
   if (!mod) return null;
-  const main = mod.versions.find(v => v.dist === 'stable') || mod.versions[0];
-  const open = Object.values(state().findings || {}).find(
-    f =>
-      f.kind === 'report' &&
-      modId(f.key) === id &&
-      ['open', 'posted'].includes(f.status),
+  const searched = `${modholes.VERSION}:${mod.hash}`;
+  if (mod.searched === searched) return null;
+  let r;
+  try {
+    r = await modsource.searchHoles([entry.source]);
+  } catch (e) {
+    console.warn(`[Mods] Holes in ${entry.key}: ${e.message}`);
+    // Again at the next check
+    return /free memory/.test(e.message) ? { noMemory: true } : null;
+  }
+  if (r.hash !== mod.hash) return null; // changed a moment ago, next time
+
+  const count = {};
+  for (const h of r.hits) count[h.key] = (count[h.key] || 0) + 1;
+  const old = mod.holes || {};
+  const first = !mod.searched?.startsWith(`${modholes.VERSION}:`);
+  change(w =>
+    Object.assign(w.mods[entry.key], {
+      searched,
+      // Couldn't read all of it: what we knew still counts
+      holes: r.unread ? { ...old, ...count } : count,
+    }),
   );
-  return (
-    copy(open) ||
-    addFinding(
-      'critical',
-      main,
-      ['has a known security problem that isn’t fixed yet'],
-      { kind: 'report' },
+  if (first) return { first, entry, spots: r.hits, unread: r.unread };
+
+  const gone = Object.keys(old).filter(k => (count[k] || 0) < old[k]);
+  if (gone.length && !r.unread)
+    addSmall(
+      `**${entry.name}** (${entry.dist}): ${gone.length} spot(s) that looked like a hole are gone`,
+    );
+  const spots = r.hits.filter(h => count[h.key] > (old[h.key] || 0));
+  return spots.length ? { first, entry, spots, unread: r.unread } : null;
+}
+
+/** The list after the first search, with the code in a file. */
+function holesDm(results) {
+  const found = results.filter(r => r.spots.length);
+  const unread = results.filter(r => r.unread);
+  const label = r =>
+    r.entry.name + (r.entry.dist === 'stable' ? '' : ` (${r.entry.dist})`);
+  const file = found
+    .map(
+      r =>
+        `## ${label(r)}\n${r.entry.source}\n${r.spots.map(s => `- ${s.key}\n    ${s.code}`).join('\n')}`,
     )
+    .join('\n\n');
+  return {
+    content: (
+      `🕳️ **Possible holes in BC mods** (${results.length} versions read for the first time)\n` +
+      (found.length
+        ? `${found.map(r => `• **${label(r)}**: ${r.spots.length}`).join('\n')}\n\n` +
+          'These spots may put text from other players into the page without checking it. A hit can also be harmless, someone has to look at the code (it’s in the file). Please keep it private.\n'
+        : 'Nothing found.\n') +
+      (unread.length
+        ? `\n⚠️ Not (completely) read: ${unread.map(r => `${label(r)}, ${r.unread}`).join(' · ')}\n`
+        : '') +
+      '-# From now on I only tell you about new spots. To warn the Nest: `/modcheck`, then “Warn about mods”.'
+    ).slice(0, 2000),
+    files: found.length
+      ? [{ attachment: Buffer.from(file), name: 'possible-holes.txt' }]
+      : [],
+    allowedMentions: { parse: [] },
+  };
+}
+
+//* Warnings by hand
+
+const simple = s => s.toLowerCase().replace(/[^\p{L}\p{N}+]/gu, '');
+
+/** The FUSAM mod someone means: { key, name }, or null. */
+function findMod(text) {
+  const q = simple(text);
+  if (!q) return null;
+  const mods = new Map();
+  for (const m of Object.values(state().mods || {}))
+    if (!mods.has(m.id) || m.dist === 'stable') mods.set(m.id, m);
+  const all = [...mods.values()];
+  const hit =
+    // the id, the whole name, or the parts of "BC+ (Bondage Club Plus)"
+    all.find(m =>
+      [m.id, m.name, ...m.name.split(/[()]/)].some(n => simple(n) === q),
+    ) ||
+    (q.length >= 4 &&
+      (list => list.length === 1 && list[0])(
+        all.filter(m => simple(m.name).includes(q)),
+      ));
+  return hit ? { key: hit.key, name: hit.name } : null;
+}
+
+/** "LSCG, BC+ (some note)" → [{ key, name }]; key null: not in FUSAM. */
+function parseMods(text) {
+  const found = new Map();
+  for (const part of String(text).split(/[,;\n]|\s&\s/)) {
+    const written = part.replace(/^[\s•*-]+/, '').trim();
+    const short = written.replace(/\s*\(.*$/, '');
+    const mod = findMod(written) ||
+      findMod(short) || {
+        key: null,
+        name: plain(short, /[`*~|<>@[\]()\\#]/g)
+          .trim()
+          .slice(0, 60),
+      };
+    if (mod.name) found.set(mod.key || simple(mod.name), mod);
+  }
+  return [...found.values()].slice(0, 25); // Discord's limit for the all-clear menu
+}
+
+/**
+ * The maintainer knows about a problem in these mods (text: "LSCG, BC+").
+ * @returns the finding to post, or null if there's nothing (new) to warn about
+ */
+function warnAbout(text, note = '') {
+  const warned = openWarnings().flatMap(f => stillWarned(f).map(m => m.name));
+  const mods = parseMods(text).filter(m => !warned.includes(m.name));
+  if (!mods.length) return null;
+  const main = state().mods?.[mods.find(m => m.key)?.key];
+  return addFinding(
+    'critical',
+    {
+      key: main?.key || '',
+      dist: 'stable',
+      name: mods.length > 1 ? `${mods.length} mods` : mods[0].name,
+      source: mods.length === 1 ? main?.source || '' : '',
+      repository: mods.length === 1 ? main?.repository || '' : '',
+    },
+    ['has a known security problem that isn’t fixed yet'],
+    { kind: 'report', mods, note: String(note).trim().slice(0, 500) },
   );
 }
 
@@ -424,6 +558,8 @@ async function checkAll({
   // Also after a restart in the middle of the first check
   const first = !state().lastCheck;
   const findings = [];
+  const firstLook = [];
+  let noMemory = 0;
 
   for (const entry of entries) {
     const isNew = !first && !before.includes(entry.key);
@@ -440,6 +576,22 @@ async function checkAll({
           addFinding('notable', entry, ['is new in FUSAM', ...does]),
         );
     }
+    const holes = await checkHoles(entry);
+    if (holes?.noMemory) noMemory++;
+    else if (holes?.first) firstLook.push(holes);
+    else if (holes)
+      findings.push(
+        addFinding(
+          'notable',
+          entry,
+          ['may have a security hole that other players could use'],
+          {
+            kind: 'hole',
+            spots: holes.spots.slice(0, 3).map(s => s.code),
+            more: Math.max(0, holes.spots.length - 3),
+          },
+        ),
+      );
   }
   const listed = new Set(entries.map(e => e.key));
   change(w => {
@@ -462,6 +614,12 @@ async function checkAll({
 
   findings.push(...(await checkNews(entries)));
   for (const f of findings) await announce(f);
+  if (noMemory)
+    addSmall(
+      `Not enough free memory to search ${noMemory} mod version(s) for holes, I’ll try again`,
+    );
+  if (firstLook.some(r => r.spots.length || r.unread))
+    await maintainer.dm(holesDm(firstLook));
   if (first) {
     const n = Object.keys(state().mods || {}).length;
     await maintainer.dm({
@@ -505,21 +663,27 @@ function publicCard(f) {
       footer: ui.NO_GUARANTEE,
     });
   const cleared = f.status === 'cleared';
+  const mods = modsOf(f);
+  const many = mods.length > 1;
   const help = features.on('hacked')
     ? '\n\nUsed it already and something feels off? `/hacked` helps you, only you can see it.'
     : '';
   return ui.card({
-    title: cleared ? `✅ All clear: ${f.name}` : `⚠️ Careful with ${f.name}`,
+    title: cleared
+      ? `✅ All clear: ${f.name}`
+      : `⚠️ Careful with ${many ? 'these BC mods' : f.name}`,
     color: cleared
       ? ui.COLORS.success
       : f.level === 'critical'
         ? ui.COLORS.danger
         : ui.COLORS.warning,
     text: cleared
-      ? `${f.note ? `${f.note}\n\n` : ''}As far as we can tell, you can use this mod again. Reload BC first, so you get the newest version.`
+      ? `${f.note ? `${f.note}\n\n` : ''}As far as we can tell, you can use ${many ? 'them' : 'this mod'} again. Reload BC first, so you get the newest version.`
       : (f.note ? `${f.note}\n\n` : '') +
-        `${f.kind === 'report' ? 'This BC mod' : 'After its last update this BC mod'}:\n${f.signs.map(s => `• ${s}`).join('\n')}\n\n` +
-        '**What to do:** switch it off in FUSAM and reload BC, until there’s an all-clear here.' +
+        (many
+          ? `They have a known security problem that isn’t fixed yet:\n${mods.map(m => (m.cleared ? `• ~~${m.name}~~ ✅ all clear` : `• **${m.name}**${m.key ? '' : ' (not in FUSAM)'}`)).join('\n')}\n\n`
+          : `${f.kind ? 'This BC mod' : 'After its last update this BC mod'}:\n${f.signs.map(s => `• ${s}`).join('\n')}\n\n`) +
+        `**What to do:** switch ${many ? 'them' : 'it'} off in FUSAM${mods.some(m => !m.key) ? ' (or wherever you installed it)' : ''} and reload BC, until there’s an all-clear here.` +
         help,
     footer: cleared
       ? ui.NO_GUARANTEE
@@ -530,14 +694,17 @@ function publicCard(f) {
 }
 
 // Titles come from strangers: no links, pings or formatting from them
-const plain = s =>
-  s
-    .replace(/:\/\//g, ' ')
-    .replace(/[`*_~|<>@[\]()\\#]/g, ' ')
-    .replace(/\s+/g, ' ');
+const plain = (s, marks = /[`*_~|<>@[\]()\\#]/g) =>
+  s.replace(/:\/\//g, ' ').replace(marks, ' ').replace(/\s+/g, ' ');
 
-/** What's behind a piece of security news, only for the maintainer. */
+/** What's behind security news or a possible hole, only for the maintainer. */
 function newsText(f) {
+  if (f.kind === 'hole')
+    return (
+      'After its last update these spots may put text from other players into the page without checking it. It can also be harmless, someone has to look at the code. Please keep it private.\n' +
+      f.spots.map(s => `\`\`\`js\n${s.replace(/`/g, "'")}\n\`\`\``).join('') +
+      (f.more ? `\n… and ${f.more} more\n` : '\n')
+    );
   const lines = f.news.map(
     n =>
       `• ${plain(n.title).slice(0, 120)} (<t:${Math.floor(n.at / 1000)}:R>)${n.url ? `\n  <${n.url}>` : ''}`,
@@ -584,15 +751,36 @@ function findingDm(f, { confirm = false } = {}) {
   const warning =
     f.kind === 'fix' &&
     !confirm &&
-    openWarnings().find(w => modId(w.key) === modId(f.key));
+    openWarnings()
+      .flatMap(w => modsOf(w).map((m, i) => ({ id: w.id, i, ...m })))
+      .find(m => m.key && !m.cleared && modId(m.key) === modId(f.key));
   if (warning)
     buttons.push(
       new ButtonBuilder()
-        .setCustomId(`modcheck:clear:${warning.id}`)
+        .setCustomId(`modcheck:clear:${warning.id}:${warning.i}`)
         .setLabel('✅ All-clear for the warning')
         .setStyle(ButtonStyle.Success),
     );
+  // Several mods: the all-clear can also be for some of them
+  const left = modsOf(f).filter(m => !m.cleared);
+  const menu =
+    f.status === 'posted' && left.length > 1
+      ? new StringSelectMenuBuilder()
+          .setCustomId(`modcheck:clearsome:${f.id}`)
+          .setPlaceholder('✅ All-clear only for …')
+          .setMinValues(1)
+          .setMaxValues(left.length)
+          .addOptions(
+            modsOf(f).flatMap((m, i) =>
+              m.cleared
+                ? []
+                : [{ label: m.name.slice(0, 100), value: String(i) }],
+            ),
+          )
+      : null;
+  const unknown = modsOf(f).filter(m => !m.key);
   const title = {
+    hole: '🕳️ **Possible hole',
     fix: '🛠️ **Security fix',
     report: `${f.level === 'critical' ? '🔴' : '🟠'} **Security problem`,
   }[f.kind];
@@ -605,12 +793,17 @@ function findingDm(f, { confirm = false } = {}) {
   return {
     content:
       `${title || (f.level === 'critical' ? '🔴 **Critical' : '🟠 **Notable')}: ${f.name}**\n` +
-      (f.news ? newsText(f) : '') +
-      `Code: <${f.source}>${f.repository ? `\nProject: <${f.repository}>` : ''}\n\n${confirm ? '**Really ping everyone?**' : status}`,
+      (f.news || f.spots ? newsText(f) : '') +
+      (unknown.length
+        ? `❔ Not in FUSAM, shown the way you wrote it: ${unknown.map(m => m.name).join(', ')}\n`
+        : '') +
+      (f.source ? `Code: <${f.source}>` : '') +
+      `${f.repository ? `\nProject: <${f.repository}>` : ''}\n\n${confirm ? '**Really ping everyone?**' : status}`,
     embeds: [publicCard(f)],
-    components: buttons.length
-      ? [new ActionRowBuilder().addComponents(buttons)]
-      : [],
+    components: [
+      ...(menu ? [[menu]] : []),
+      ...(buttons.length ? [buttons] : []),
+    ].map(row => new ActionRowBuilder().addComponents(row)),
     allowedMentions: { parse: [] },
   };
 }
@@ -696,19 +889,41 @@ const ignore = id =>
     if (x.status === 'open') x.status = 'ignored';
   });
 
-/** All-clear: change the old warnings and say so in a new message. */
-async function clear(id) {
-  if (getFinding(id)?.status !== 'posted') return getFinding(id);
-  // The sentence was about the warning
+/**
+ * All-clear: change the old warnings and say so in a new message.
+ * `only`: positions in the finding's list of mods, if it's not for all of them
+ */
+async function clear(id, only = null) {
+  const old = getFinding(id);
+  if (old?.status !== 'posted') return old;
+  const now = modsOf(old).filter(
+    (m, i) => !m.cleared && (!only || only.includes(i)),
+  );
+  if (!now.length) return old;
   const f = updateFinding(id, x => {
+    if (x.mods)
+      x.mods.forEach((m, i) => {
+        if (!only || only.includes(i)) m.cleared = true;
+      });
+    if (stillWarned(x).length && x.mods) return;
     x.status = 'cleared';
-    x.note = '';
+    x.note = ''; // the sentence was about the warning
   });
   await editPosts(f);
+  const card = publicCard({
+    ...f,
+    name: now
+      .map(m => m.name)
+      .join(', ')
+      .slice(0, 200),
+    mods: now,
+    status: 'cleared',
+    note: '',
+  });
   for (const channelId of new Set(f.posts.map(p => p.channelId))) {
     const channel = await fetchChannel(channelId);
     await channel
-      ?.send({ embeds: [publicCard(f)], allowedMentions: { parse: [] } })
+      ?.send({ embeds: [card], allowedMentions: { parse: [] } })
       .catch(() => {});
   }
   await refreshBoards();
@@ -730,7 +945,7 @@ function board() {
         color: warnings.length ? ui.COLORS.danger : ui.COLORS.success,
         text:
           (warnings.length
-            ? `Switch these off for now:\n${warnings.map(f => `• **${f.name}** (<t:${Math.floor(f.at / 1000)}:R>)`).join('\n')}`
+            ? `Switch these off for now:\n${[...new Map(warnings.flatMap(f => stillWarned(f).map(m => [m.name, `• **${m.name}** (<t:${Math.floor(f.at / 1000)}:R>)`]))).values()].join('\n')}`
             : 'Nothing suspicious in the latest updates.') +
           `\n\n🔎 \`/modcheck\` checks a mod or a link to a script` +
           (features.on('hacked')
@@ -836,7 +1051,11 @@ function info(id) {
   return versions.length
     ? {
         versions,
-        warnings: copy(openWarnings().filter(f => keys.includes(f.key))),
+        warnings: copy(
+          openWarnings().filter(f =>
+            stillWarned(f).some(m => keys.includes(m.key)),
+          ),
+        ),
       }
     : null;
 }
@@ -858,4 +1077,5 @@ module.exports = {
   search,
   info,
   warnAbout,
+  parseMods,
 };

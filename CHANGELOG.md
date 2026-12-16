@@ -1,5 +1,15 @@
 # NestBot Changelog
 
+## V 1.29 (December 2026)
+
+**New**
+- 🕳️ **Search for possible holes:** the mod watcher now also looks for a common mistake in good mods: text from other players that ends up in the page as HTML (XSS). It parses the code and follows such text through variables and helper functions. The maintainer gets one list the first time (with the code in a file), then only new spots after an update. Never posted by itself, and members never see the spots
+- It runs in its own small process with time and memory limits, without the bot's token. Mods that are too big for the server can be searched on a PC: `node src/scripts/modholes.js <mod>`
+- 🔴 **One warning for several mods:** “Warn about mods” opens a form, several names with commas (also mods that aren't in FUSAM). Later the all-clear can be for all of them or only some
+
+**Changed**
+- New package: `acorn` (reads JavaScript, no other packages with it)
+
 ## V 1.28 (December 2026)
 
 **New**

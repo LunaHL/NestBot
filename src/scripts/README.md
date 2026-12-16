@@ -12,6 +12,21 @@ one menu. Parts: `menu/ui.js` (helpers), `menu/env.js` (settings),
 folder (or `NESTBOT_PM2_NAME` in `.env`). Doesn't load the bot's database
 code, so it's safe to use while the bot runs.
 
+## `modholes.js`
+
+Searches BC mods for possible holes on a PC, also the ones that are too big
+for the server. Reads only and saves nothing.
+
+```bash
+node src/scripts/modholes.js            # every mod in FUSAM
+node src/scripts/modholes.js GGC LSCG   # only these
+node src/scripts/modholes.js https://…  # the script behind a link
+```
+
+A hit means that someone should look at the code, it can also be harmless
+(see `src/services/modholes.js`). Don't post hits publicly: tell the mod's
+author first.
+
 ## `generate-drink-art.js`
 
 Creates the drink pictures in `src/assets/drink-art/` with Gemini's image
