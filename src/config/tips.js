@@ -28,7 +28,7 @@ module.exports = {
   'drinks round': ['Who bought the most rounds? `/leaderboard board:Drinks`.'],
   puzzle: [
     'Never miss a puzzle: `/remind` sends a DM if you haven’t solved it by your time.',
-    'Found the code? Press **🔑 Enter code** on the puzzle card.',
+    'Send NestBot a picture by DM, if the puzzle page is on, and it becomes a puzzle.',
     'Your puzzle stats and streak: `/profile tab:Games`.',
     'Best solvers: `/leaderboard board:Puzzle`.',
   ],

@@ -42,5 +42,5 @@ module.exports = {
   hub: false, // 🪺 The hub menu (buttons in the hub channel)
   tips: false, // 💡 Short tips after commands
   usermenu: false, // 🖱️ Right-click menu (Apps → …)
-  puzzlepage: false, // 🧩 Test: own puzzle page, picture channel, sabotage (needs PUZZLE_URL in .env)
+  puzzlepage: false, // 🧩 Own puzzle page: pictures by DM, sabotage, album (needs PUZZLE_URL in .env)
 };

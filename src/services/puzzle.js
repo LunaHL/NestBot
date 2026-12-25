@@ -307,9 +307,18 @@ function puzzleEmbed(date, puzzle, { recap = false, guildId } = {}) {
 
   // Yesterday's recap (for the announcement)
   if (recap) {
-    const yesterday = history.allPuzzles()[localDate(-1)];
+    // Yesterday may have been a picture on the puzzle page
+    const page = require('./puzzlePage');
+    const results = page.resultsOn(guildId, localDate(-1));
+    const yesterday = results && { solvedBy: results.map(r => r.userId) };
+    if (page.isDaily(guildId))
+      embed.addFields({
+        name: '✨ Soon without codes',
+        value:
+          'Puzzles are moving to my own page. Want to see your picture as a puzzle? Send it to me by DM!',
+      });
     if (yesterday) {
-      const n = yesterday.solvedBy?.length || 0;
+      const n = yesterday.solvedBy.length;
       embed.addFields({
         name: '📊 Yesterday',
         value: n

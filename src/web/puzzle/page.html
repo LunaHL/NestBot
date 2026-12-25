@@ -77,6 +77,7 @@
     <div class="preview" id="preview" hidden><canvas></canvas></div>
 
     <div class="done" id="done" role="status" hidden>
+      <i class="medal" id="donePlace" role="img" hidden></i>
       <div><strong>Puzzle complete</strong><span id="doneText"></span></div>
       <button class="btn" id="bToAlbum" type="button">
         See it in the album
@@ -98,6 +99,7 @@
           <h1 id="albumTitle">Your album</h1>
           <span id="albumCount"></span>
         </div>
+        <progress id="albumBar" aria-labelledby="albumCount" hidden></progress>
         <div class="days" id="days"></div>
         <div class="actions">
           <button class="btn" id="bAlbumClose" type="button">Close</button>

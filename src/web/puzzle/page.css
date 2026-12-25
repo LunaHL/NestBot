@@ -197,6 +197,31 @@ h1 {
     transform: translate(-50%, 24px);
   }
 }
+/* A pressed cardboard token with the place on it */
+.medal {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: var(--metal, #7fa39b);
+  border: 3px solid rgb(255 255 255 / 0.55);
+  outline: 2px solid rgb(28 45 48 / 0.25);
+  color: var(--ink);
+  font-size: 24px;
+  font-style: normal;
+  font-weight: 800;
+}
+.medal[data-place='1'] {
+  --metal: #f3b63a;
+}
+.medal[data-place='2'] {
+  --metal: #c9d0d2;
+}
+.medal[data-place='3'] {
+  --metal: #d69a63;
+}
 .top {
   position: fixed;
   left: 14px;
@@ -237,6 +262,26 @@ body.dark .preview {
   align-items: baseline;
   gap: 12px;
 }
+#albumBar {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 10px;
+  margin: 0 0 18px;
+  border: 0;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #c3ccc6;
+}
+#albumBar::-webkit-progress-bar {
+  background: #c3ccc6;
+}
+#albumBar::-webkit-progress-value {
+  background: var(--go);
+}
+#albumBar::-moz-progress-bar {
+  background: var(--go);
+}
 .days {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
@@ -244,6 +289,7 @@ body.dark .preview {
   align-items: start;
 }
 .day {
+  position: relative;
   padding: 0;
   border: 0;
   background: none;
@@ -255,8 +301,23 @@ body.dark .preview {
   display: block;
   width: 100%;
   aspect-ratio: 3 / 2;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
   border-radius: 6px;
+  border: 5px solid #f4f6f2; /* a print with a white edge */
+  box-shadow: 0 2px 0 var(--board-edge);
+}
+.day.open canvas {
+  border-color: transparent;
+  box-shadow: none;
+}
+.day .medal {
+  position: absolute;
+  top: -7px;
+  right: -5px;
+  width: 32px;
+  height: 32px;
+  border-width: 2px;
+  font-size: 15px;
 }
 .day:hover canvas {
   outline: 3px solid var(--go);

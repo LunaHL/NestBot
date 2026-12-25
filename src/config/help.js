@@ -365,8 +365,8 @@ const COMMANDS = {
   },
   puzzle: {
     explain:
-      'A new puzzle every day, announced in the puzzle channel. Open it, find the code, then press **🔑 Enter code** on the puzzle card (or get the card with `/puzzle info`). Harder puzzles pay more, and the first three solvers get a bonus (🥇 +15, 🥈 +10, 🥉 +5). You have 10 tries per day.',
-    tips: 'Use `/puzzle history` to replay old puzzles and `/leaderboard board:Puzzle` to see the best solvers. Admins: the puzzle channel is set with `/settings channels`; setting a puzzle again for the same day replaces it but keeps its solvers.',
+      'A new puzzle every day, announced in the puzzle channel (or get it with `/puzzle info`). Press **🧩 Play** and puzzle in your browser; NestBot notices when you’re done. Does the card say **🔑 Enter code** instead? Then open the puzzle, find the code and enter it there (10 tries per day). Harder puzzles pay more, and the first three solvers get a bonus (🥇 +15, 🥈 +10, 🥉 +5).',
+    tips: 'Want to see your own picture as a puzzle? Send it to NestBot by DM (if the puzzle page is on); until its day nobody sees it. While someone puzzles, tickle, blindfold or chain them with the buttons on their message. Use `/puzzle history` to replay old puzzles and `/leaderboard board:Puzzle` to see the best solvers. Admins: the puzzle channel is set with `/settings channels`; setting a puzzle again for the same day replaces it but keeps its solvers.',
   },
 
   // 🍹 Café & Bar

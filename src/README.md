@@ -27,7 +27,7 @@ src/
 |---|---|---|---|
 | NestWord | `commands/nestword.js` | every 10 min | Picks today's word if there isn't one yet |
 | Puzzle announcement | `services/puzzle.js` | every 10 min | Posts today's puzzle in the puzzle channel (once a day, also when set later) |
-| Puzzle page (test) | `services/puzzlePage.js` | every 15 s | Updates the messages of everyone who is puzzling; every 10 min: posts the puzzle of the day from the DM pictures |
+| Puzzle page | `services/puzzlePage.js` | every 15 s | Updates the messages of everyone who is puzzling; every 10 min: posts the puzzle of the day from the DM pictures, in the evening a hint if tomorrow has none |
 | Wordle app | `services/wordle.js` | every 30 min | Looks for Wordle app results the bot missed (e.g. while offline) and pays them |
 | Movie nights | `services/watch.js` | every minute (+ clock every 10 s) | Reminders, opening rooms 1 h before, starting the check-in, the live clock, checkpoints, closing forgotten rooms |
 | Scoreboard | `services/scoreboard.js` | every 10 min | After midnight: posts yesterday's NestWord and Puzzle results (once a day) |

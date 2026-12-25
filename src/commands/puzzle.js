@@ -12,6 +12,7 @@ const {
 const achievements = require('../services/achievements');
 const history = require('../services/history');
 const puzzles = require('../services/puzzle');
+const page = require('../services/puzzlePage');
 const { on } = require('../services/features');
 const { isAdmin, denyNonAdmin } = require('../utils/permissions');
 const { localDate } = require('../utils/time');
@@ -64,6 +65,20 @@ async function solveWith(interaction, code) {
       .catch(() => {});
   }
   return achievements.announce(interaction, [userId]);
+}
+
+/** What the chosen channel means for the Puzzle of the Day. */
+function moveText(guildId) {
+  const { channelId } = puzzles.getSettings(guildId);
+  if (!page.isDaily(guildId))
+    return `🧪 This is a test next to the Puzzle of the Day. Happy with it? Choose ${channelId ? `<#${channelId}>` : 'your puzzle channel'} here and it takes over.`;
+  const left = puzzles.getQueue();
+  return (
+    '🧩 That’s your puzzle channel, so this **is the Puzzle of the Day** now. Streaks and the leaderboard carry on.' +
+    (left.length
+      ? `\n🗓️ Still planned with a code: **${left.length}**, the last one on ${puzzles.prettyDate(left.at(-1)[0])}. They come on their days, pictures fill the others.`
+      : '\n🖼️ Send me a picture by DM. It’s planned for the next free day, or pick **Today** and it goes out right away.')
+  );
 }
 
 async function handleComponent(interaction) {
@@ -176,7 +191,9 @@ module.exports = {
     .addSubcommand(sub =>
       sub
         .setName('page')
-        .setDescription('Test: the channel for the puzzle page (admins only)')
+        .setDescription(
+          'Puzzles from pictures: which channel they go out in (admins only)',
+        )
         .addChannelOption(opt =>
           opt
             .setName('channel')
@@ -201,6 +218,8 @@ module.exports = {
       const user = interaction.options.getUser('user') || interaction.user;
       const puzzle = puzzles.getPuzzle(today);
       if (!puzzle) {
+        const card = page.infoCard(guildId, user);
+        if (card) return interaction.reply(card);
         return interaction.reply({
           content: '❌ No puzzle today. Check back later!',
           flags: 64,
@@ -229,7 +248,10 @@ module.exports = {
       const user = interaction.options.getUser('user');
 
       // Past and today's puzzles only; queued future puzzles stay secret
-      const entries = Object.entries(history.allPuzzles())
+      const entries = [
+        ...Object.entries(history.allPuzzles()),
+        ...page.historyEntries(guildId),
+      ]
         .filter(([date]) => date <= today)
         .sort(([a], [b]) => b.localeCompare(a));
       if (entries.length === 0) {
@@ -237,10 +259,10 @@ module.exports = {
       }
 
       const pages = Math.ceil(entries.length / HISTORY_PAGE_SIZE);
-      const page = Math.min(interaction.options.getInteger('page') || 1, pages);
+      const nr = Math.min(interaction.options.getInteger('page') || 1, pages);
       const slice = entries.slice(
-        (page - 1) * HISTORY_PAGE_SIZE,
-        page * HISTORY_PAGE_SIZE,
+        (nr - 1) * HISTORY_PAGE_SIZE,
+        nr * HISTORY_PAGE_SIZE,
       );
 
       const lines = slice.map(([date, p]) => {
@@ -256,7 +278,7 @@ module.exports = {
         );
       });
 
-      let header = `🧩 **Puzzle History** (page ${page}/${pages})`;
+      let header = `🧩 **Puzzle History** (page ${nr}/${pages})`;
       if (user) {
         const solved = entries.filter(([, p]) =>
           p.solvedBy?.includes(user.id),
@@ -292,6 +314,7 @@ module.exports = {
       if (result.error)
         return interaction.reply({ content: errors[result.error], flags: 64 });
 
+      await page.makeRoom(guildId); // a picture on that day moves on
       const d = DIFFICULTIES[difficulty];
       const note = result.replaced
         ? `\n✏️ Replaced the existing puzzle for that day (kept its ${result.keptSolvers} solver${result.keptSolvers === 1 ? '' : 's'}).`
@@ -310,7 +333,6 @@ module.exports = {
 
     // ==== /puzzle page ====
     if (sub === 'page') {
-      const page = require('../services/puzzlePage');
       const channel = interaction.options.getChannel('channel');
       page.setChannel(guildId, channel.id);
       const open = channel
@@ -319,15 +341,17 @@ module.exports = {
       const bot = channel.permissionsFor?.(interaction.guild.members.me);
       return interaction.reply({
         content:
-          `✅ Puzzles go out in <#${channel.id}> now, one a day. Everyone who can see the channel can join, and send me pictures by DM.` +
+          `✅ Puzzles go out in <#${channel.id}> now, one a day. Everyone who can see the channel can join, and send me pictures by DM.\n${moveText(guildId)}` +
           (open ? '\n⚠️ The whole server can see this channel.' : '') +
           (bot &&
           !bot.has([
             PermissionFlagsBits.ViewChannel,
             PermissionFlagsBits.SendMessages,
             PermissionFlagsBits.ReadMessageHistory,
+            PermissionFlagsBits.EmbedLinks,
+            PermissionFlagsBits.AttachFiles,
           ])
-            ? '\n⚠️ I can’t read or write there yet. Add me to the channel.'
+            ? '\n⚠️ I’m missing rights there. I need: view the channel, send messages, read the history, embed links and attach files.'
             : '') +
           (page.pageUrl()
             ? ''
@@ -339,13 +363,13 @@ module.exports = {
     // ==== /puzzle queue ====
     if (sub === 'queue') {
       const queue = puzzles.getQueue();
-      const page = on('puzzlepage')
-        ? require('../services/puzzlePage').queueView(guildId)
-        : {};
+      const pictures = on('puzzlepage') ? page.queueView(guildId) : {};
       if (!queue.length) {
         return interaction.reply({
-          ...page,
-          content: '📭 No puzzles scheduled. Add one with `/admin puzzle set`.',
+          ...pictures,
+          content: page.isDaily(guildId)
+            ? '📭 No puzzles with codes left, only pictures from now on.'
+            : '📭 No puzzles scheduled. Add one with `/admin puzzle set`.',
           flags: 64,
         });
       }
@@ -357,7 +381,7 @@ module.exports = {
         return `**${date}**${date === today ? ' (today)' : ''} · ${diff.emoji} ${diff.label} · code \`${p.code}\`${solved} · [link](<${p.link}>)`;
       });
       return interaction.reply({
-        ...page,
+        ...pictures,
         content:
           `🗓️ **Puzzle queue** (${queue.length})\n${lines.join('\n')}` +
           (queue.length > 25 ? `\n…and ${queue.length - 25} more` : ''),

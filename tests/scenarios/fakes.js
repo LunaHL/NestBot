@@ -301,8 +301,9 @@ async function click(customId, user = 'a', values, over = {}) {
   return out;
 }
 /** Send a form. */
-async function submit(customId, user = 'a', fields = {}) {
+async function submit(customId, user = 'a', fields = {}, over = {}) {
   const [i, out] = interaction('modal', { user, customId, fields });
+  Object.assign(i, over);
   await onInteraction(i);
   return out;
 }

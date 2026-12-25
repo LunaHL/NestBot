@@ -14,6 +14,8 @@ const TASKS = {
     label: 'Puzzle of the Day',
     open: (guildId, userId) => {
       const puzzles = require('./puzzle');
+      const [, page] = require('./puzzlePage').dailyToday(guildId);
+      if (page && !page.solved[userId]) return true;
       const p = puzzles.getPuzzle(localDate(0));
       return (
         !!p &&
@@ -21,7 +23,11 @@ const TASKS = {
         puzzles.wrongTriesLeft(p, userId) > 0
       );
     },
-    text: () => {
+    text: guildId => {
+      const { dailyToday, cardUrl } = require('./puzzlePage');
+      const [, page] = dailyToday(guildId);
+      if (page)
+        return `🧩 Today’s puzzle is still waiting for you! Press **Play** here: ${cardUrl(page)}`;
       const p = require('./puzzle').getPuzzle(localDate(0));
       return `🧩 Today’s puzzle is still waiting for you!${p?.link ? ` ${p.link}` : ''}\nFound the code? Press **🔑 Enter code** on the puzzle card (or \`/puzzle info\`).`;
     },
@@ -123,7 +129,7 @@ async function tick(client) {
       const sent = await sendDM(
         client,
         userId,
-        `⏰ **Reminder from ${guild.name}**\n${open.map(t => TASKS[t].text()).join('\n\n')}\n\n*Change or stop reminders with \`/remind\`.*`,
+        `⏰ **Reminder from ${guild.name}**\n${open.map(t => TASKS[t].text(guildId)).join('\n\n')}\n\n*Change or stop reminders with \`/remind\`.*`,
       );
       remember(guildId, userId, {
         at: hhmm,

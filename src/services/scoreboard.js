@@ -3,6 +3,7 @@
 const db = require('../utils/db');
 const { localDate } = require('../utils/time');
 const { runEvery } = require('../utils/schedule');
+const { MEDALS, duration } = require('../utils/ui');
 
 let warned = false;
 
@@ -26,10 +27,8 @@ function postResults(client) {
     data.scoreboardLastChecked = today;
   });
 
-  const { daily, puzzle } = db.read(data => ({
-    daily: data.nestwordDaily?.[yesterday],
-    puzzle: data.puzzles?.[yesterday],
-  }));
+  const daily = db.read(data => data.nestwordDaily?.[yesterday]);
+  const puzzle = require('./puzzlePage').resultsOn(channel.guildId, yesterday);
 
   // 🟩 NestWord
   if (
@@ -50,8 +49,11 @@ function postResults(client) {
   }
 
   // 🧩 Puzzle
-  if (puzzle?.solvedBy?.length > 0) {
-    const lines = puzzle.solvedBy.map(uid => `• <@${uid}> — ✅ solved`);
+  if (puzzle?.length > 0) {
+    const lines = puzzle.map(
+      ({ userId, seconds }, i) =>
+        `${MEDALS[i] || '✅'} <@${userId}>${seconds ? ` in **${duration(seconds)}**` : ''}`,
+    );
     channel
       .send(`🧩 **Puzzle Results for ${yesterday}**\n${lines.join('\n')}`)
       .catch(console.error);

@@ -560,6 +560,21 @@ function render(now) {
     stillCtx.setTransform(1, 0, 0, 1, 0, 0);
     stillCtx.fillStyle = TABLES[tableNo];
     stillCtx.fillRect(0, 0, still.width, still.height);
+    // a lamp over the table: bright in the middle, darker at the edges
+    const [lw, lh] = [still.width, still.height];
+    const lamp = stillCtx.createRadialGradient(
+      lw / 2,
+      lh * 0.4,
+      0,
+      lw / 2,
+      lh * 0.4,
+      Math.hypot(lw, lh) * 0.6,
+    );
+    lamp.addColorStop(0, 'rgba(255,255,255,.1)');
+    lamp.addColorStop(0.5, 'rgba(0,0,0,0)');
+    lamp.addColorStop(1, 'rgba(0,0,0,.26)');
+    stillCtx.fillStyle = lamp;
+    stillCtx.fillRect(0, 0, lw, lh);
     stillCtx.setTransform(k, 0, 0, k, -cam.x * k, -cam.y * k);
     stillCtx.imageSmoothingQuality = 'medium';
     for (const g of G.groups)
@@ -597,6 +612,19 @@ function render(now) {
       g = G.groups[0];
     ctx.globalAlpha = f * 0.85;
     ctx.drawImage(G.img, g.x, g.y, G.W, G.H);
+    // light runs over the finished picture, piece by piece
+    if (f < 1 && !calm()) {
+      const at = ((now - G.fade) / 1400) * 1.3 - 0.15;
+      ctx.globalCompositeOperation = 'lighter';
+      for (const p of g.pieces) {
+        const near =
+          1 - Math.abs((p.cx + p.cy) / (G.cols + G.rows - 2) - at) / 0.15;
+        if (near <= 0) continue;
+        ctx.globalAlpha = near * 0.5;
+        drawPiece(ctx, p, g);
+      }
+      ctx.globalCompositeOperation = 'source-over';
+    }
     ctx.globalAlpha = 1;
     if (f >= 1) G.fade = 1;
   }
@@ -891,6 +919,7 @@ async function report() {
     const r = await (
       await api('done?id=' + PUZZLE_ID, { seconds: Math.round(G.time / 1000) })
     ).json();
+    if (r.place) medal($('donePlace'), r.place);
     show(
       r.trial
         ? 'This was just a test run.'
@@ -910,6 +939,14 @@ async function report() {
     show('No connection, trying again…');
     setTimeout(report, 8000);
   }
+}
+
+/** The round badge with the place: gold, silver, bronze, then plain. */
+function medal(el, place) {
+  el.textContent = place;
+  el.dataset.place = Math.min(place, 4);
+  el.setAttribute('aria-label', `Place ${place}`);
+  el.hidden = false;
 }
 
 // ---------- Album ----------
@@ -955,8 +992,13 @@ async function showAlbum() {
     $('albumCount').textContent = 'No connection. Try again.';
     return;
   }
-  $('albumCount').textContent =
-    `${list.filter(d => d.by).length} of ${list.length} pictures`;
+  const have = list.filter(d => d.by).length;
+  $('albumCount').textContent = list.length
+    ? `${have} of ${list.length} pictures`
+    : 'Still empty. The first puzzle you finish goes in here.';
+  $('albumBar').hidden = !list.length;
+  $('albumBar').max = list.length || 1;
+  $('albumBar').value = have;
   const tiles = list.map(d => {
     const b = document.createElement('button'),
       c = makeCanvas(480, 320),
@@ -972,6 +1014,14 @@ async function showAlbum() {
         ? 'You’re on it'
         : 'Not solved. Lay it now';
     b.append(c, t, s);
+    if (d.place) {
+      const m = document.createElement('i');
+      m.className = 'medal';
+      m.setAttribute('role', 'img');
+      medal(m, d.place);
+      b.append(m);
+    }
+    b.classList.toggle('open', !d.by);
     b.onclick = () =>
       d.by ? showBig(d) : d.id === PUZZLE_ID ? $('album').close() : go(d.id);
     return [b, c, d];

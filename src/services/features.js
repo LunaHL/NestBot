@@ -48,7 +48,7 @@ const FEATURES = {
   hub: { emoji: '🪺', label: 'Hub menu', group: 'b' },
   tips: { emoji: '💡', label: 'Tips after commands', group: 'b' },
   usermenu: { emoji: '🖱️', label: 'Right-click menu', group: 'b' },
-  puzzlepage: { emoji: '🧩', label: 'Puzzle page (test)', group: 'b' },
+  puzzlepage: { emoji: '🧩', label: 'Puzzle page', group: 'b' },
 };
 
 const known = name =>

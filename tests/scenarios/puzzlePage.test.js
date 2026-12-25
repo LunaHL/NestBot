@@ -220,6 +220,14 @@ const exif = turn =>
 
   // ---------- Test run; "Today" goes out right away, once a day ----------
   assert.match(text(await press('pz:try:1', 'a')), /test run/);
+  // Someone else made the picture
+  assert.ok((await press('pz:credit:1', 'a'))[0].modal);
+  const credit = (user, name) =>
+    F.submit('pz:credit:1', user, { name }, { guildId: null });
+  await credit('b', 'nope');
+  assert.equal(all()[1].credit, undefined);
+  assert.match(text(await credit('a', ' Luna  *B* ')), /Luna \\\\\*B/);
+  assert.equal(all()[1].credit, 'Luna *B*');
   const sender = { guildId: 'g', userId: 'a' };
   assert.equal(page.puzzleFor({ guildId: 'g', userId: 'admin' }, '1'), null);
   assert.equal(page.openPuzzle(sender, '1').seed, all()[1].seed + 1);
@@ -335,7 +343,7 @@ const exif = turn =>
   assert.equal(ch.sent.length, count + 1, 'one message, then only edits');
   const first = messageOf('b');
   assert.match(text(first.payload), /<@b> is on puzzle #1, moving pieces/);
-  assert.match(text(first.payload), /▰▰▰▰▱▱▱▱▱▱ \*\*44%/);
+  assert.match(text(first.payload), /▰▰▰▰▱▱▱▱▱▱ 44%/);
   assert.match(text(first.payload), /pz:hit:1:tickle:b/);
   assert.ok(!cardText().includes('<@b>') && !cardText().includes('pz:hit'));
 
@@ -430,8 +438,11 @@ const exif = turn =>
   r = await json('/api/done?id=1', B, { seconds: 5 });
   assert.deepEqual([r.place, r.seconds, r.again], [1, 541, true]);
   await wait();
-  assert.match(cardText(), /🥇 <@b> in 9:01/);
-  assert.match(text(messageOf('b').payload), /🥇 <@b> finished.*9:01.*\+55/);
+  assert.match(cardText(), /🥇 <@b> in \*\*9:01/);
+  assert.match(
+    text(messageOf('b').payload),
+    /🥇 Finished.*<@b> laid.*9:01.*\+55.*7-day/,
+  );
   assert.ok(!text(messageOf('b').payload).includes('pz:hit'));
   // The other puzzle of the same day: coins, but no second day or milestone
   puzzles.setPuzzle({ link: 'https://x.test', code: 'K', difficulty: 'easy' });
@@ -457,10 +468,141 @@ const exif = turn =>
     album.map(x => [x.id, x.by, x.seconds]),
     [
       ['2', undefined, undefined],
-      ['1', 'a', 541],
+      ['1', 'Luna *B*', 541],
     ],
   );
   assert.deepEqual(Object.keys(album[0]), ['id', 'at']);
+
+  // ---------- The move: the page becomes the Puzzle of the Day ----------
+  const { TASKS } = load('services/reminders');
+  const info = async user => text(await run('puzzle', 'info', {}, user));
+  const oldFor = date =>
+    puzzles.setPuzzle({
+      link: 'https://x.test',
+      code: 'K',
+      difficulty: 'easy',
+      date,
+    });
+  assert.equal(page.isDaily('g'), false);
+  assert.equal(page.dailyToday('g').length, 0);
+  assert.match(await info('a'), /Enter code/, 'the test stays separate');
+  const main = F.hub;
+  main.permissionsFor = m => ({ has: () => m.id !== 'e' });
+  puzzles.setChannel('g', 'hub', 'pingrole');
+  // Planned with a code: tomorrow. Waiting: one for tomorrow, one overdue
+  oldFor(day(1));
+  F.db.perform(d => {
+    d.puzzlePage.puzzles[3].date = day(1);
+  });
+  // A test puzzle of today is out in the old channel
+  setDate(day(0));
+  F.dms.length = 0;
+  out = await run('admin', 'page', { channel: main }, 'admin', {
+    group: 'puzzle',
+  });
+  assert.match(
+    text(out),
+    /is the Puzzle of the Day.*Still planned with a code: \*\*2/,
+  );
+  await wait();
+  assert.equal(page.isDaily('g'), true);
+  assert.equal(all()[3].date, day(2), 'the code puzzle keeps its day');
+  assert.match(text(F.dms), /comes on the day of yours/);
+  assert.match(text(F.dms), /channel changed/);
+  // Pictures from the test channel stay with who saw it, or solved them
+  const D = page.tokenFor('g', 'd');
+  assert.deepEqual(await json('/api/album', D), []);
+  assert.equal((await get('/api/image?id=1', D)).status, 404);
+  assert.ok((await json('/api/album', B)).length);
+  // b sent 2 and solved 1
+  sees.delete('b');
+  assert.deepEqual(
+    (await json('/api/album', B)).map(x => x.id),
+    ['2', '1'],
+  );
+  sees.add('b');
+
+  // Today has a code: the picture waits. Without it, today goes out and pings
+  await page.postDue();
+  assert.equal(main.sent.length, 0);
+  assert.match(text(await press('pz:day:3', 'admin', [day(0)])), /isn’t free/);
+  puzzles.removePuzzle(day(0));
+  assert.match(text(await press('pz:day:3', 'admin', [day(0)])), /is out/);
+  await page.postDue();
+  assert.equal(
+    main.sent.length,
+    1,
+    'the test puzzle of today doesn’t block it',
+  );
+  const daily = main.sent[0].payload;
+  assert.equal(daily.content, '<@&pingrole>');
+  assert.deepEqual(daily.allowedMentions, { roles: ['pingrole'] });
+  assert.match(text(daily), /Puzzle of the Day.*no codes any more/);
+  assert.ok(fs.existsSync(daily.files[0]));
+  // /puzzle info, history, reminders
+  assert.match(await info('d'), /Not solved yet/);
+  assert.ok(!(await info('d')).includes('pz:del'));
+  assert.match(text(await run('puzzle', 'history')), /channels\/g\/hub\/m/);
+  assert.equal(TASKS.puzzle.open('g', 'd'), true);
+  assert.match(TASKS.puzzle.text('g'), /channels\/g\/hub/);
+  await json('/api/puzzle?id=3', D);
+  F.db.perform(d => {
+    d.puzzlePage.puzzles[3].started.d = Date.now() - 600e3;
+  });
+  r = await json('/api/done?id=3', D, { seconds: 300 });
+  assert.deepEqual([r.place, r.streak], [1, 1]);
+  assert.equal(TASKS.puzzle.open('g', 'd'), false);
+  assert.match(await info('d'), /🥇 Solved in \*\*5:00/);
+  assert.match(linkOf(await click('pz:album:3', 'd')), /#[0-9a-f]{32}$/);
+  // The day after: recap on the next card, also on one with a code
+  assert.deepEqual(page.resultsOn('g', day(0)), [
+    { userId: 'd', seconds: 300 },
+  ]);
+  F.db.perform(d => {
+    d.puzzlePage.puzzles[3].date = day(-1);
+  });
+  const next = puzzles.puzzleEmbed(day(0), puzzles.getPuzzle(day(1)), {
+    recap: true,
+    guildId: 'g',
+  });
+  assert.match(text(next), /Solved by \*\*1.*<@d>.*/);
+  assert.match(text(next), /Soon without codes/);
+
+  // ---------- Nothing for tomorrow: one hint in the evening ----------
+  const RealDate = Date;
+  const evening = async (hour, job) => {
+    const time = load('utils/time').nowInTZ();
+    const shift = (hour - time.getHours()) * 3600e3;
+    global.Date = class extends RealDate {
+      constructor(...a) {
+        super(...(a.length ? a : [RealDate.now() + shift]));
+      }
+      static now() {
+        return RealDate.now() + shift;
+      }
+    };
+    try {
+      return await job();
+    } finally {
+      global.Date = RealDate;
+    }
+  };
+  const hints = () =>
+    main.sent.filter(m => /needs a picture/.test(text(m.payload)));
+  F.db.perform(d => {
+    d.puzzlePage.puzzles[3].date = day(0);
+  });
+  await evening(20, () => page.hintEmpty());
+  assert.equal(hints().length, 0, 'tomorrow has one with a code');
+  puzzles.removePuzzle(day(1));
+  await evening(12, () => page.hintEmpty());
+  assert.equal(hints().length, 0, 'not at noon');
+  await evening(20, () => page.hintEmpty());
+  await evening(21, () => page.hintEmpty());
+  assert.equal(hints().length, 1, 'once');
+  // And back to the test channel
+  page.setChannel('g', 'general');
+  assert.equal(page.isDaily('g'), false);
 
   // ---------- Backup, leaving, switching off, removing ----------
   assert.ok(!zipData().buffer.includes('puzzle-images'));
@@ -478,7 +620,7 @@ const exif = turn =>
   assert.ok(!all()[1] && !fs.existsSync(file));
   assert.ok(
     sent
-      .filter(m => /finished puzzle #1/.test(text(m.payload)))
+      .filter(m => /laid puzzle #1/.test(text(m.payload)))
       .every(m => m.deleted),
   );
   assert.match(text(await click('pz:play:1', 'a')), /gone/);
