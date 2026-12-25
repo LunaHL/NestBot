@@ -2,9 +2,10 @@
 // for its day and then goes out in the puzzle channel as a jigsaw on NestBot's
 // own web page (services/puzzleWeb.js). By DM, because admins see every channel:
 // before its day they only get to know the day and who sent it, never the
-// picture. The card in the channel shows who is puzzling right now, and the
-// others can tickle, blindfold or chain them. No rewards, streaks or leaderboard,
-// and the Puzzle of the Day (services/puzzle.js) isn't touched.
+// picture. Whoever puzzles gets a message of their own in the channel with
+// their progress, where the others can tickle, blindfold or chain them.
+// Solving it on its day gives the same coins, bonus and streak as the Puzzle of
+// the Day (services/puzzle.js), which runs on next to it.
 //
 // Who may join and send pictures: everyone who can see the puzzle channel.
 // Members have one picture waiting at a time and pick free days; only admins
@@ -16,7 +17,9 @@
 //   puzzles: { id: { guildId, date, channelId, messageId (null: still waiting),
 //     by: { id, name }, image, type, width, height, seed, level, at,
 //     started: { userId: ms }, solved: { userId: { seconds, at } },
-//     peeked: { userId: true } } },                    paid to see the picture
+//     peeked: { userId: true },                        paid to see the picture
+//     players: { userId: { messageId, live, progress } } } },   their messages
+//   `solved` also has `coins` if it counted (solved on its day).
 //   links: { token: { guildId, userId, lastUsed } },   personal links
 //   calm: { userId: true } }                           doesn't want sabotage
 // Pictures: data/archive/puzzle-images/ (kept for the album; `archive` is left
@@ -39,7 +42,13 @@ const { safeFetch } = require('../utils/safeFetch');
 const { isAdmin, denyNonAdmin } = require('../utils/permissions');
 const { runEvery } = require('../utils/schedule');
 const { localDate } = require('../utils/time');
-const { prettyDate } = require('./puzzle');
+const {
+  prettyDate,
+  giveReward,
+  DIFFICULTIES,
+  FIRST_SOLVER_BONUS,
+} = require('./puzzle');
+const achievements = require('./achievements');
 const { on } = require('./features');
 const nestcoins = require('./nestcoins');
 
@@ -59,9 +68,9 @@ const LEVELS = {
   special: { label: 'Special', emoji: '🌟', pieces: 294, peek: null },
 };
 const HITS = {
-  tickle: { label: 'Tickle', emoji: '🪶', done: 'is being tickled' },
-  dark: { label: 'Blindfold', emoji: '🙈', done: 'puzzles in the dark' },
-  chain: { label: 'Chain pieces', emoji: '⛓️', done: 'has chained pieces' },
+  tickle: { label: 'Tickle', emoji: '🪶', done: 'Tickled' },
+  dark: { label: 'Blindfold', emoji: '🙈', done: 'Blindfolded' },
+  chain: { label: 'Chain pieces', emoji: '⛓️', done: 'Chained' },
 };
 const MEDALS = ['🥇', '🥈', '🥉'];
 
@@ -69,8 +78,8 @@ let client = null;
 // Who is puzzling right now, only in memory: userId → { id, progress, movedAt,
 // seenAt, effects: { dark: until, … }, hits: [not delivered yet] }
 const live = new Map();
-const logs = new Map(); // puzzle id → last lines on the card
-const cards = new Map(); // puzzle id → the card as it was last sent
+const logs = new Map(); // `${puzzle id}:${userId}` → last lines on their message
+const cards = new Map(); // same key, or puzzle id → the message as last sent
 
 const store = () => db.read(d => d.puzzlePage) || {};
 const change = fn =>
@@ -250,9 +259,9 @@ function album(who) {
 }
 
 const EVENTS = {
-  slip: name => `🪶 ${name} lost a piece. It jumped out of their hand!`,
-  unchained: name => `🔓 ${name} broke free.`,
-  nochain: name => `⛓️ ${name} has too few loose pieces left to chain.`,
+  slip: '🪶 A piece jumped out of their hand!',
+  unchained: '🔓 They broke free.',
+  nochain: '⛓️ Too few loose pieces left to chain.',
 };
 
 /** Sign of life from the page, every few seconds. Returns what hits them. */
@@ -263,7 +272,7 @@ function ping(who, id, { progress, moved, events }) {
   let me = live.get(who.userId);
   const isNew = me?.id !== id;
   if (isNew) {
-    if (me) setImmediate(refresh, me.id);
+    if (me) leave(who.userId);
     me = { id, movedAt: now, effects: {}, hits: [] };
     live.set(who.userId, me);
   }
@@ -275,13 +284,16 @@ function ping(who, id, { progress, moved, events }) {
     .filter(e => Object.hasOwn(EVENTS, e));
   for (const e of known) {
     if (e !== 'slip') delete me.effects.chain;
-    addLog(id, EVENTS[e](`<@${who.userId}>`));
+    addLog(id, who.userId, EVENTS[e]);
   }
-  if (isNew || known.length) refresh(id);
+  if (isNew || known.length) updatePlayer(id, who.userId);
   return { hits: me.hits.splice(0) };
 }
 
-/** The last piece. Returns { place, seconds } or { error: 'fast' }. */
+/**
+ * The last piece. Returns { place, seconds, coins, streak } (no coins after the
+ * puzzle's own day) or { error: 'fast' }.
+ */
 function finish(who, id, seconds) {
   const p = puzzleFor(who, id);
   if (!p) return null;
@@ -294,23 +306,50 @@ function finish(who, id, seconds) {
   const time = Math.round(
     Math.max(1, Math.min(since, Number(seconds) || since)),
   );
-  change(s => {
-    s.puzzles[id].solved[who.userId] = { seconds: time, at: Date.now() };
+  const today = p.date === localDate(0);
+  let got = {};
+  db.perform(d => {
+    const { solved } = d.puzzlePage.puzzles[id];
+    solved[who.userId] = { seconds: time, at: Date.now() };
+    if (!today) return;
+    got = giveReward(
+      d,
+      who.guildId,
+      who.userId,
+      DIFFICULTIES[p.level].reward,
+      Object.keys(solved).length,
+    );
+    solved[who.userId].coins = got.reward;
   });
   live.delete(who.userId);
-  addLog(id, `🎉 <@${who.userId}> finished!`);
+  updatePlayer(id, who.userId);
   refresh(id);
-  return { place: place(), seconds: time };
+  if (today)
+    inChat(async () =>
+      achievements.announce(await client.channels.fetch(p.channelId), [
+        who.userId,
+      ]),
+    ).catch(e => console.error('[PuzzlePage] Achievements:', e.message));
+  return {
+    place: place(),
+    seconds: time,
+    coins: got.reward || 0,
+    streak: got.streak || 0,
+  };
 }
 
 // ---------- The card ----------
 
-function addLog(id, line) {
-  logs.set(id, [...(logs.get(id) || []), line].slice(-4));
+function addLog(id, userId, line) {
+  const key = `${id}:${userId}`;
+  logs.set(key, [...(logs.get(key) || []), line].slice(-4));
 }
 const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-const playersOf = id =>
-  [...live].filter(([, l]) => l.id === id && Date.now() - l.seenAt < GONE_MS);
+/** What we know about someone who is on this puzzle right now, or null. */
+function playing(id, userId) {
+  const l = live.get(userId);
+  return l?.id === id && Date.now() - l.seenAt < GONE_MS ? l : null;
+}
 const button = (id, label, emoji, style = ButtonStyle.Secondary) =>
   new ButtonBuilder()
     .setCustomId(id)
@@ -320,10 +359,6 @@ const button = (id, label, emoji, style = ButtonStyle.Secondary) =>
 
 function card(id) {
   const p = getPuzzle(id);
-  const now = playersOf(id).map(
-    ([userId, l]) =>
-      `<@${userId}> · **${l.progress}%** · ${Date.now() - l.movedAt < 30000 ? 'moving pieces' : 'taking a break'}`,
-  );
   const solved = Object.entries(p.solved).map(
     ([userId, r], i) =>
       `${MEDALS[i] || '✅'} <@${userId}> in ${clock(r.seconds)}`,
@@ -332,37 +367,25 @@ function card(id) {
     .setColor(0xf3b63a)
     .setTitle(`🧩 Puzzle #${id}`)
     .setDescription(
-      `${LEVELS[p.level].emoji} **${pieceCount(p)} pieces** · picture by <@${p.by.id}>`,
+      `${LEVELS[p.level].emoji} **${pieceCount(p)} pieces** · picture by <@${p.by.id}>` +
+        (p.date
+          ? `\n💰 **${DIFFICULTIES[p.level].reward}** NestCoins on ${prettyDate(p.date)} · ${FIRST_SOLVER_BONUS.map((b, i) => `${MEDALS[i]} +${b}`).join(' ')}`
+          : ''),
     )
-    .addFields({
-      name: 'Puzzling right now',
-      value: now.join('\n').slice(0, 1024) || 'Nobody. Be the first!',
-    })
     .setFooter({
-      text: 'Test: no coins, no streak. Send me a picture by DM to make a puzzle!',
+      text: '🔥 Solve daily for a streak bonus. Send me a picture by DM to make a puzzle!',
     });
   if (solved.length)
     embed.addFields({
       name: 'Solved',
       value: solved.join('\n').slice(0, 1024),
     });
-  const log = logs.get(id);
-  if (log?.length)
-    embed.addFields({ name: 'What happened', value: log.join('\n') });
-
   const rows = [
     new ActionRowBuilder().addComponents(
       button(`pz:play:${id}`, 'Play', '🧩', ButtonStyle.Success),
       button(`pz:del:${id}`, 'Remove', '🗑️'),
     ),
   ];
-  rows.push(
-    new ActionRowBuilder().addComponents(
-      Object.entries(HITS).map(([key, h]) =>
-        button(`pz:hit:${id}:${key}`, h.label, h.emoji),
-      ),
-    ),
-  );
   return {
     embeds: [embed],
     components: rows,
@@ -388,12 +411,130 @@ async function refresh(id) {
   }
 }
 
-/** Every 15 s: progress on the cards, and who left. */
+// ---------- One message per person who puzzles ----------
+
+/** One after the other, so nothing overtakes. A failed job doesn't stop it. */
+function serial() {
+  let line = Promise.resolve();
+  return job => {
+    const result = line.then(job);
+    line = result.catch(() => {});
+    return result;
+  };
+}
+const inChat = serial();
+
+function playerCard(id, userId) {
+  const p = getPuzzle(id);
+  const now = playing(id, userId);
+  const solved = p.solved[userId];
+  const embed = new EmbedBuilder().setColor(0xf3b63a);
+  const rows = [];
+  if (solved) {
+    const place = Object.keys(p.solved).indexOf(userId);
+    embed.setDescription(
+      `${MEDALS[place] || '✅'} <@${userId}> finished puzzle #${id} in **${clock(solved.seconds)}**` +
+        (solved.coins ? ` · 💰 +${solved.coins}` : ''),
+    );
+  } else if (now) {
+    const full = Math.round(now.progress / 10);
+    embed.setDescription(
+      [
+        `🧩 <@${userId}> is on puzzle #${id}, ${Date.now() - now.movedAt < 30000 ? 'moving pieces' : 'having a rest'}`,
+        `${'▰'.repeat(full)}${'▱'.repeat(10 - full)} **${now.progress}%**`,
+        ...(isCalm(userId) ? ['🕊️ No sabotage, please'] : []),
+        ...(logs.get(`${id}:${userId}`) || []),
+      ].join('\n'),
+    );
+    if (!isCalm(userId))
+      rows.push(
+        new ActionRowBuilder().addComponents(
+          Object.entries(HITS).map(([key, h]) =>
+            button(`pz:hit:${id}:${key}:${userId}`, h.label, h.emoji),
+          ),
+        ),
+      );
+  } else {
+    const { progress } = p.players[userId];
+    embed.setDescription(
+      `💤 <@${userId}> is taking a break from puzzle #${id}${progress ? ` at **${progress}%**` : ''}`,
+    );
+  }
+  return {
+    embeds: [embed],
+    components: rows,
+    allowedMentions: { parse: [] },
+  };
+}
+
+/** Post or update someone's message, if anything on it changed. */
+const updatePlayer = (id, userId) =>
+  inChat(async () => {
+    const p = getPuzzle(id);
+    if (!p?.messageId) return;
+    const mine = p.players?.[userId] && { ...p.players[userId] }; // as it was
+    const solved = p.solved[userId];
+    const now = !solved && !!playing(id, userId);
+    if (!mine && !now && !solved) return;
+    const key = `${id}:${userId}`;
+    const payload = playerCard(id, userId);
+    const text = JSON.stringify(payload);
+    if (mine && mine.live === now && cards.get(key) === text) return;
+    const remember = values =>
+      change(s => {
+        if (s.puzzles[id])
+          Object.assign(
+            ((s.puzzles[id].players ||= {})[userId] ||= {}),
+            values,
+          );
+      });
+    try {
+      const channel = await client.channels.fetch(p.channelId);
+      if (!mine || (now && !mine.live)) {
+        // Back after a break: a new message, so the others notice
+        const sent = await channel.send(payload);
+        remember({ messageId: sent.id, live: now });
+        if (mine) await dropMessage(channel, mine.messageId);
+      } else {
+        const message = await channel.messages.fetch(mine.messageId);
+        await message.edit(payload);
+        if (mine.live !== now) remember({ live: now });
+      }
+      cards.set(key, text);
+    } catch (e) {
+      cards.delete(key); // try again next time
+      if (e.code === 10008)
+        // someone deleted the message: they get a new one
+        change(s => {
+          delete s.puzzles[id]?.players?.[userId];
+        });
+      else console.error(`[PuzzlePage] Message for #${id} failed:`, e.message);
+    }
+  });
+
+const dropMessage = (channel, messageId) =>
+  channel.messages
+    .fetch(messageId)
+    .then(m => m.delete())
+    .catch(() => {}); // gone already
+
+/** They closed the page, or opened another puzzle. */
+function leave(userId) {
+  const { id, progress } = live.get(userId);
+  live.delete(userId);
+  change(s => {
+    const mine = s.puzzles[id]?.players?.[userId];
+    if (mine) mine.progress = progress;
+  });
+  return updatePlayer(id, userId);
+}
+
+/** Every 15 s: everyone's progress, and who left. */
 async function tick() {
-  const ids = new Set([...live.values()].map(l => l.id));
   for (const [userId, l] of live)
-    if (Date.now() - l.seenAt >= GONE_MS) live.delete(userId);
-  for (const id of ids) await refresh(id);
+    await (Date.now() - l.seenAt >= GONE_MS
+      ? leave(userId)
+      : updatePlayer(l.id, userId));
 }
 
 // ---------- Pictures by DM, and the days they wait for ----------
@@ -425,12 +566,7 @@ function nextFreeDay(guildId) {
 
 // One after the other: two pictures never get the same day, a puzzle never goes
 // out twice, and there's never more than one picture in memory
-let line = Promise.resolve();
-const inLine = job => {
-  const result = line.then(job);
-  line = result.catch(() => {});
-  return result;
-};
+const inLine = serial();
 
 /** A DM to NestBot: every picture becomes a puzzle on the next free day. */
 const onDm = message => inLine(() => receive(message));
@@ -672,8 +808,14 @@ function removePuzzle(id) {
     delete s.puzzles[id];
   });
   for (const [userId, l] of live) if (l.id === id) live.delete(userId);
-  logs.delete(id);
   cards.delete(id);
+  for (const [userId, { messageId }] of Object.entries(p.players || {})) {
+    logs.delete(`${id}:${userId}`);
+    cards.delete(`${id}:${userId}`);
+    inChat(async () =>
+      dropMessage(await client.channels.fetch(p.channelId), messageId),
+    ).catch(() => {});
+  }
 }
 
 // ---------- Buttons ("pz:…", from events/interactionCreate.js) ----------
@@ -711,7 +853,7 @@ function playMessage(guildId, userId, id, fresh) {
 
 /** Sabotage someone. Returns what to tell the person who pressed. */
 function hit(id, type, targetId, byId) {
-  const target = playersOf(id).find(([userId]) => userId === targetId)?.[1];
+  const target = playing(id, targetId);
   if (!target) return '💨 Too late, they aren’t puzzling any more.';
   if (isCalm(targetId)) return '🕊️ They don’t want to be sabotaged.';
   if ((target.effects[type] || 0) > Date.now())
@@ -721,11 +863,8 @@ function hit(id, type, targetId, byId) {
       ? Infinity // until they break free
       : Date.now() + (type === 'dark' ? DARK_MS : TICKLE_MS);
   target.hits.push(type);
-  addLog(
-    id,
-    `${HITS[type].emoji} <@${targetId}> ${HITS[type].done}, thanks to <@${byId}>.`,
-  );
-  refresh(id);
+  addLog(id, targetId, `${HITS[type].emoji} ${HITS[type].done} by <@${byId}>`);
+  updatePlayer(id, targetId);
   return type === 'tickle'
     ? '🪶 On its way! It hits as soon as they pick up a piece.'
     : `${HITS[type].emoji} Done!`;
@@ -798,7 +937,7 @@ async function drop(interaction) {
 }
 
 async function handleComponent(interaction) {
-  const [, action, id, extra] = interaction.customId.split(':');
+  const [, action, id, extra, target] = interaction.customId.split(':');
   const me = interaction.user.id;
   if (action === 'drop') return drop(interaction);
   const p = getPuzzle(id);
@@ -820,6 +959,7 @@ async function handleComponent(interaction) {
       if (s.calm[me]) delete s.calm[me];
       else s.calm[me] = true;
     });
+    if (playing(id, me)) updatePlayer(id, me);
     return interaction.update(playMessage(p.guildId, me, id));
   }
 
@@ -838,43 +978,8 @@ async function handleComponent(interaction) {
     });
   }
 
-  if (action === 'hit' && Object.hasOwn(HITS, extra)) {
-    const all = playersOf(id).map(([userId]) => userId);
-    // Yourself only if nobody else is there, to try it out
-    const others = all.filter(userId => userId !== me);
-    const targets = (others.length ? others : all).filter(u => !isCalm(u));
-    if (!targets.length)
-      return interaction.reply(
-        quiet(
-          all.length
-            ? '🕊️ Nobody here wants to be sabotaged right now.'
-            : '💤 Nobody is puzzling right now.',
-        ),
-      );
-    if (targets.length === 1)
-      return interaction.reply(quiet(hit(id, extra, targets[0], me)));
-    const name = u =>
-      interaction.guild.members.cache.get(u)?.displayName || 'Someone';
-    return interaction.reply({
-      ...quiet(`${HITS[extra].emoji} Who?`),
-      components: [
-        new ActionRowBuilder().addComponents(
-          new StringSelectMenuBuilder()
-            .setCustomId(`pz:target:${id}:${extra}`)
-            .addOptions(
-              targets
-                .slice(0, 25)
-                .map(u => ({ label: name(u).slice(0, 100), value: u })),
-            ),
-        ),
-      ],
-    });
-  }
-  if (action === 'target' && Object.hasOwn(HITS, extra))
-    return interaction.update({
-      content: hit(id, extra, interaction.values[0], me),
-      components: [],
-    });
+  if (action === 'hit' && Object.hasOwn(HITS, extra))
+    return interaction.reply(quiet(hit(id, extra, target, me)));
   return interaction.reply(quiet('🤔 Unknown button.'));
 }
 
@@ -885,6 +990,10 @@ function startPuzzlePage(c) {
     () => tick().catch(e => console.error('[PuzzlePage]', e)),
     REFRESH_MS,
   ).unref();
+  // Nobody is known to be puzzling after a restart
+  for (const [id, p] of Object.entries(store().puzzles || {}))
+    for (const [userId, { live: was }] of Object.entries(p.players || {}))
+      if (was) updatePlayer(id, userId);
   runEvery('PuzzlePage', 10, () => inLine(postDue));
   require('./puzzleWeb').start();
 }

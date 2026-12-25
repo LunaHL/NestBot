@@ -1,5 +1,12 @@
 # NestBot Changelog
 
+## V 1.32 (December 2026)
+
+**Changed (puzzle page, still a test)**
+- 💬 **Everyone who puzzles gets a message of their own** in the puzzle channel, with a progress bar and the buttons to tickle, blindfold or chain them. It shows when they take a break, comes back at the bottom when they do, and ends with their time and coins
+- 💰 **Rewards like the Puzzle of the Day:** the same coins per difficulty, bonus for the first three, streak, leaderboard and achievements. Only on the puzzle's own day, later it just goes into the album
+- Solving both puzzles of a day gives both rewards, but the day (and a streak milestone) counts once
+
 ## V 1.31 (December 2026)
 
 **Changed (puzzle page, still a test)**

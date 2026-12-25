@@ -898,7 +898,11 @@ async function report() {
           ? 'That was too fast to count.'
           : r.again
             ? 'It’s already in your album.'
-            : `You are number ${r.place}!`,
+            : `You are number ${r.place}! ` +
+              (r.coins
+                ? `You get ${coins(r.coins)}.` +
+                  (r.streak > 1 ? ` ${r.streak}-day streak!` : '')
+                : 'No coins, because it isn’t today’s puzzle any more.'),
     );
   } catch (e) {
     if (e.status)

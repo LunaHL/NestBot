@@ -17,10 +17,15 @@ function puzzleStats(userId) {
   const puzzles = Object.entries(history.allPuzzles()).filter(
     ([date]) => date <= today,
   );
+  // Not everyone sees the puzzle page yet: only what they solved counts
+  const page = history
+    .pagePuzzles()
+    .filter(([, p]) => p.solvedBy.includes(userId)).length;
   const s = db.read(d => d.puzzleStreaks?.[userId]) || {};
   return {
-    solved: puzzles.filter(([, p]) => p.solvedBy?.includes(userId)).length,
-    total: puzzles.length,
+    solved:
+      puzzles.filter(([, p]) => p.solvedBy?.includes(userId)).length + page,
+    total: puzzles.length + page,
     streak: liveStreak(s.lastDate, s.current),
     best: s.best || 0,
   };

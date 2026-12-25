@@ -311,48 +311,76 @@ const exif = turn =>
   });
   assert.equal((await get('/')).status, 200, 'still running');
 
-  // ---------- Who is puzzling, sabotage ----------
+  // ---------- Everyone who puzzles has a message, sabotage ----------
   const ping = (token, body = {}) => json('/api/ping?id=1', token, body);
-  await get('/api/puzzle?id=1', B);
-  await ping(B, { progress: 43, moved: true });
-  await new Promise(resolve => setTimeout(resolve, 20));
-  await page.tick();
   const cardText = () => text(sent[0].payload);
-  assert.match(cardText(), /<@b> · \*\*43%\*\* · moving pieces/);
+  const players = () => all()[1].players || {};
+  const messageOf = u => ch.sent.find(m => m.id === players()[u]?.messageId);
+  const wait = () => new Promise(resolve => setTimeout(resolve, 20));
+  const later = async (ms, job) => {
+    const { now } = Date;
+    Date.now = () => now() + ms;
+    try {
+      return await job();
+    } finally {
+      Date.now = now;
+    }
+  };
+  assert.match(text(await click('pz:hit:1:tickle:b', 'a')), /Too late/);
+  await get('/api/puzzle?id=1', B);
+  let count = ch.sent.length;
+  await ping(B, { progress: 43, moved: true });
+  await ping(B, { progress: 44, moved: true });
+  await page.tick();
+  assert.equal(ch.sent.length, count + 1, 'one message, then only edits');
+  const first = messageOf('b');
+  assert.match(text(first.payload), /<@b> is on puzzle #1, moving pieces/);
+  assert.match(text(first.payload), /▰▰▰▰▱▱▱▱▱▱ \*\*44%/);
+  assert.match(text(first.payload), /pz:hit:1:tickle:b/);
+  assert.ok(!cardText().includes('<@b>') && !cardText().includes('pz:hit'));
 
-  out = await click('pz:hit:2:tickle', 'a');
-  assert.match(text(out), /Nobody is puzzling/);
-  // a and b are puzzling: a can only pick b, not itself
-  out = await click('pz:hit:1:dark', 'a');
-  assert.match(text(out), /Done/);
-  assert.match(text(await click('pz:hit:1:dark', 'a')), /already on them/);
-  await click('pz:hit:1:chain', 'a');
+  assert.match(text(await click('pz:hit:1:dark:b', 'a')), /Done/);
+  assert.match(text(await click('pz:hit:1:dark:b', 'a')), /already on them/);
+  await click('pz:hit:1:chain:b', 'a');
   // Reloading the page doesn't help
   const again = await json('/api/puzzle?id=1', B);
   assert.ok(again.dark > 40000 && again.chain);
   assert.deepEqual((await ping(A)).hits, []);
   assert.deepEqual((await ping(B)).hits, ['dark', 'chain']);
   assert.deepEqual((await ping(B)).hits, [], 'only once');
-  assert.match(text(await click('pz:hit:1:chain', 'a')), /already on them/);
   await ping(B, { events: ['unchained', 'made up', { x: 1 }, '__proto__'] });
-  await new Promise(resolve => setTimeout(resolve, 20));
-  assert.match(cardText(), /broke free/);
-  assert.match(text(await click('pz:hit:1:chain', 'a')), /Done/);
-  // Two others there: a menu
-  await get('/api/puzzle?id=1', page.tokenFor('g', 'admin'));
-  await ping(page.tokenFor('g', 'admin'));
-  out = await click('pz:hit:1:tickle', 'a');
-  assert.match(text(out), /Who\?/);
-  out = await click('pz:target:1:tickle', 'a', ['b']);
-  assert.match(text(out), /On its way/);
-  // b wants to be left alone
+  await wait();
+  assert.match(text(first.payload), /Blindfolded by <@a>/);
+  assert.match(text(first.payload), /broke free/);
+  assert.ok(!text(messageOf('a').payload).includes('broke free'));
+  assert.match(text(await click('pz:hit:1:chain:b', 'a')), /Done/);
+  // b wants to be left alone, then changes their mind
   await click('pz:calm:1', 'b');
-  assert.match(
-    text(await click('pz:target:1:tickle', 'a', ['b'])),
-    /don’t want/,
-  );
-  out = await click('pz:hit:1:tickle', 'a');
-  assert.ok(!text(out).includes('Who?'), 'b isn’t offered any more');
+  await wait();
+  assert.ok(!text(first.payload).includes('pz:hit'));
+  assert.match(text(await click('pz:hit:1:tickle:b', 'a')), /don’t want/);
+  await click('pz:calm:1', 'b');
+  // Page closed: a break. Back again: a new message, the old one goes
+  await ping(B, { progress: 44 });
+  await later(50000, () => page.tick());
+  assert.match(text(first.payload), /<@b> is taking a break.*\*\*44%/);
+  assert.ok(!text(first.payload).includes('pz:hit'));
+  count = ch.sent.length;
+  await ping(B, { progress: 60 });
+  await wait();
+  assert.equal(ch.sent.length, count + 1);
+  assert.ok(first.deleted && messageOf('b') !== first);
+  // Someone deletes the message: they get a new one
+  const { fetch: fetchMessage } = ch.messages;
+  ch.messages.fetch = async () => {
+    throw Object.assign(new Error('Unknown Message'), { code: 10008 });
+  };
+  await ping(B, { progress: 61, events: ['slip'] });
+  await wait();
+  ch.messages.fetch = fetchMessage;
+  assert.equal(players().b, undefined);
+  await page.tick();
+  assert.match(text(messageOf('b').payload), /61%/);
 
   // ---------- A look at the whole picture costs coins, once ----------
   const nestcoins = load('services/nestcoins');
@@ -381,24 +409,47 @@ const exif = turn =>
   assert.equal((await get('/api/peek?id=1', undefined, {})).status, 404);
   setLevel('easy');
 
-  // ---------- Finished ----------
-  const coins = text(F.db.read(d => d.nestcoins || {}));
-  assert.equal((await json('/api/done?id=1', B, { seconds: 1 })).error, 'fast');
+  // ---------- Finished: coins, bonus and streak like the daily puzzle ----------
+  const puzzles = load('services/puzzle');
+  const setDate = date =>
+    F.db.perform(d => {
+      const p = d.puzzlePage.puzzles[1];
+      p.date = date;
+      p.started = { a: Date.now() - 600e3, b: Date.now() - 600e3 };
+    });
   F.db.perform(d => {
-    d.puzzlePage.puzzles[1].started.b = Date.now() - 600e3;
+    d.puzzlePage.puzzles[1].started.b = Date.now();
+    d.puzzleStreaks = { b: { current: 6, best: 6, lastDate: day(-1) } };
   });
+  assert.equal((await json('/api/done?id=1', B, { seconds: 1 })).error, 'fast');
+  setDate(day(0));
   r = await json('/api/done?id=1', B, { seconds: 541 });
-  assert.deepEqual([r.place, r.seconds], [1, 541]);
+  // 10 for Easy, +50% streak, 25 for a 7-day streak, 15 for the first
+  assert.deepEqual([r.place, r.seconds, r.coins, r.streak], [1, 541, 55, 7]);
+  const rich = nestcoins.getBalance('g', 'b');
   r = await json('/api/done?id=1', B, { seconds: 5 });
   assert.deepEqual([r.place, r.seconds, r.again], [1, 541, true]);
-  await new Promise(resolve => setTimeout(resolve, 20));
+  await wait();
   assert.match(cardText(), /🥇 <@b> in 9:01/);
-  assert.ok(!/<@b> · \*\*/.test(cardText()), 'not puzzling any more');
-  assert.equal(text(F.db.read(d => d.nestcoins || {})), coins, 'no coins');
-  assert.equal(
-    F.db.read(d => d.puzzles?.[1]),
-    undefined,
-  );
+  assert.match(text(messageOf('b').payload), /🥇 <@b> finished.*9:01.*\+55/);
+  assert.ok(!text(messageOf('b').payload).includes('pz:hit'));
+  // The other puzzle of the same day: coins, but no second day or milestone
+  puzzles.setPuzzle({ link: 'https://x.test', code: 'K', difficulty: 'easy' });
+  r = puzzles.solve('g', 'b', 'k');
+  assert.deepEqual([r.reward, r.position], [30, 1]);
+  assert.equal(nestcoins.getBalance('g', 'b') >= rich + 30, true);
+  assert.deepEqual(puzzles.getStreak('b'), { current: 7, best: 7 });
+  // A day late: into the album, but nothing else
+  setDate(day(-1));
+  const before = nestcoins.getBalance('g', 'a');
+  r = await json('/api/done?id=1', A, { seconds: 300 });
+  assert.deepEqual([r.place, r.coins, r.streak], [2, 0, 0]);
+  await wait();
+  assert.equal(nestcoins.getBalance('g', 'a'), before);
+  assert.deepEqual(puzzles.getLeaderboard().solved, [['b', 2]]);
+  const { getUserStats } = load('services/stats');
+  assert.equal(getUserStats('g', 'b').puzzle.solved, 2);
+  assert.equal(getUserStats('g', 'a').puzzle.solved, 0);
 
   // ---------- Album: a gap says nothing about the picture ----------
   const album = await json('/api/album', B);
@@ -423,7 +474,13 @@ const exif = turn =>
   assert.equal((await get('/api/album', B)).status, 404, 'link too old');
   const file = page.imageFile(all()[1]);
   await click('pz:del:1', 'admin');
+  await wait();
   assert.ok(!all()[1] && !fs.existsSync(file));
+  assert.ok(
+    sent
+      .filter(m => /finished puzzle #1/.test(text(m.payload)))
+      .every(m => m.deleted),
+  );
   assert.match(text(await click('pz:play:1', 'a')), /gone/);
   assert.match(text(await click('pz:del:2', 'a')), /Only the person/);
   features.set('puzzlepage', false);

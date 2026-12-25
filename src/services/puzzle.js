@@ -140,13 +140,48 @@ function getQueue() {
 // ---------- Solving ----------
 
 /**
+ * Coins, first-solver bonus and streak for solving a puzzle of today (this one
+ * or the one on the puzzle page). Call it inside db.perform.
+ * Returns { reward, bonus, streak, streakMsg }.
+ */
+function giveReward(data, guildId, userId, base, position) {
+  const today = localDate(0);
+  data.puzzleStreaks ||= {};
+  const streak = (data.puzzleStreaks[userId] ||= {
+    current: 0,
+    best: 0,
+    lastDate: null,
+  });
+  // Solved both puzzles of today: the day and its milestone count once
+  const again = streak.lastDate === today;
+  if (!again) {
+    streak.current = streak.lastDate === localDate(-1) ? streak.current + 1 : 1;
+    streak.best = Math.max(streak.best, streak.current);
+    streak.lastDate = today;
+  }
+  const bonus = FIRST_SOLVER_BONUS[position - 1] || 0;
+  const r = streakReward(base, streak.current, getStreakMode(guildId));
+  if (again) {
+    r.total -= r.milestone;
+    r.milestone = 0;
+  }
+  const reward = r.total + bonus;
+  nestcoins.addCoins(guildId, userId, reward);
+  return {
+    reward,
+    bonus,
+    streak: streak.current,
+    streakMsg: streakMessage(streak.current, r),
+  };
+}
+
+/**
  * Try a code for today's puzzle.
  * Returns { error } ('none' | 'solved' | 'locked' | 'wrong' with triesLeft)
  * or { reward, position, bonus, streakMsg }.
  */
 function solve(guildId, userId, code) {
   const today = localDate(0);
-  const yesterday = localDate(-1);
   let result = { error: 'none' };
 
   db.perform(data => {
@@ -171,34 +206,11 @@ function solve(guildId, userId, code) {
       return;
     }
 
-    // Correct: streak, reward, first-solver bonus
-    data.puzzleStreaks ||= {};
-    const streak = data.puzzleStreaks[userId] || {
-      current: 0,
-      best: 0,
-      lastDate: null,
-    };
-    streak.current = streak.lastDate === yesterday ? streak.current + 1 : 1;
-    streak.best = Math.max(streak.best, streak.current);
-    streak.lastDate = today;
-    data.puzzleStreaks[userId] = streak;
-
     puzzle.solvedBy.push(userId);
     const position = puzzle.solvedBy.length;
-    const bonus = FIRST_SOLVER_BONUS[position - 1] || 0;
-    const r = streakReward(
-      puzzle.reward,
-      streak.current,
-      getStreakMode(guildId),
-    );
-    const reward = r.total + bonus;
-    nestcoins.addCoins(guildId, userId, reward);
-
     result = {
-      reward,
       position,
-      bonus,
-      streakMsg: streakMessage(streak.current, r),
+      ...giveReward(data, guildId, userId, puzzle.reward, position),
     };
   });
   return result;
@@ -210,7 +222,11 @@ function getLeaderboard(limit = 5) {
   const today = localDate(0);
   const solved = {};
   const firsts = {};
-  for (const [date, p] of Object.entries(history.allPuzzles())) {
+  const all = [
+    ...Object.entries(history.allPuzzles()),
+    ...history.pagePuzzles(),
+  ];
+  for (const [date, p] of all) {
     if (date > today) continue;
     for (const uid of p.solvedBy || []) solved[uid] = (solved[uid] || 0) + 1;
     if (p.solvedBy?.[0])
@@ -407,6 +423,7 @@ module.exports = {
   setPuzzle,
   removePuzzle,
   getQueue,
+  giveReward,
   solve,
   getLeaderboard,
   puzzleEmbed,

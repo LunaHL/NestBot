@@ -8,6 +8,19 @@ function allPuzzles() {
   return { ...archive.getAll('puzzles'), ...db.read(d => d.puzzles || {}) };
 }
 
+/**
+ * Puzzles of the puzzle page that are out: [date, { solvedBy }], first solver
+ * first. Only solves on the puzzle's own day count.
+ */
+function pagePuzzles() {
+  return Object.values(db.read(d => d.puzzlePage?.puzzles || {}))
+    .filter(p => p.messageId && p.date)
+    .map(p => [
+      p.date,
+      { solvedBy: Object.keys(p.solved).filter(uid => p.solved[uid].coins) },
+    ]);
+}
+
 /** All NestWord days: { "YYYY-MM-DD": day } */
 function allNestwordDays() {
   return {
@@ -25,4 +38,4 @@ function allEvents(guildId) {
   return [...archived, ...live];
 }
 
-module.exports = { allPuzzles, allNestwordDays, allEvents };
+module.exports = { allPuzzles, pagePuzzles, allNestwordDays, allEvents };
