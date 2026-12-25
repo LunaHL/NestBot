@@ -1,4 +1,4 @@
-// Runs for every message in the server.
+// Runs for every message in the server, and for DMs to the bot.
 const ai = require('../services/ai');
 const gag = require('../services/gag');
 const blindfold = require('../services/blindfold');
@@ -10,7 +10,12 @@ const { on } = require('../services/features');
 
 module.exports = async function onMessage(message) {
   try {
-    if (!message.guild) return;
+    if (!message.guild) {
+      // Puzzle page (test): a picture sent by DM becomes a puzzle
+      if (!message.author.bot && on('puzzlepage'))
+        await require('../services/puzzlePage').onDm(message);
+      return;
+    }
 
     // Movie night rooms: keep the check-in / live clock at the bottom
     if (on('watch')) watch.onRoomMessage(message);
@@ -29,13 +34,6 @@ module.exports = async function onMessage(message) {
 
     // 2. Gagged members: their message is replaced by a garbled version
     if (on('gag') && (await gag.handleGaggedMessage(message))) return;
-
-    // Puzzle page (test): a picture in its channel becomes a puzzle
-    if (
-      on('puzzlepage') &&
-      (await require('../services/puzzlePage').onMessage(message))
-    )
-      return;
 
     // Easter: bunnies hop, eggs hide under messages
     const easter = require('../services/easter');

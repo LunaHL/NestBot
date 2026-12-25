@@ -109,6 +109,7 @@ function makeServer() {
       });
       return;
     }
+    if (route === 'POST /api/peek') return json(res, page.peek(who, id));
     if (route === 'POST /api/ping')
       return json(res, page.ping(who, id, await readBody(req)));
     if (route === 'POST /api/done')

@@ -1,17 +1,22 @@
-// 🧩 The puzzle page (test): someone drops a picture into the test channel,
-// NestBot turns it into a jigsaw on its own web page (services/puzzleWeb.js).
-// The card under the picture shows who is puzzling right now, and the others
-// can tickle, blindfold or chain them. No coins, streaks or leaderboard, and
-// the Puzzle of the Day (services/puzzle.js) isn't touched.
+// 🧩 The puzzle page (test): someone sends NestBot a picture by DM, it waits
+// for its day and then goes out in the puzzle channel as a jigsaw on NestBot's
+// own web page (services/puzzleWeb.js). By DM, because admins see every channel:
+// before its day they only get to know the day and who sent it, never the
+// picture. The card in the channel shows who is puzzling right now, and the
+// others can tickle, blindfold or chain them. No rewards, streaks or leaderboard,
+// and the Puzzle of the Day (services/puzzle.js) isn't touched.
 //
-// Who may join: everyone who can see the test channel. Set it with
-// /admin puzzle page channel: (feature "puzzlepage", off by default).
+// Who may join and send pictures: everyone who can see the puzzle channel.
+// Members have one picture waiting at a time and pick free days; only admins
+// can take a day that's taken. Set the channel with /admin puzzle page channel:
+// (feature "puzzlepage", off by default).
 //
 // Data: data.puzzlePage = {
 //   channels: { guildId: channelId }, nextId,
-//   puzzles: { id: { guildId, channelId, messageId, by: { id, name }, image, type,
-//     width, height, seed, level, at, started: { userId: ms },
-//     solved: { userId: { seconds, at } } } },
+//   puzzles: { id: { guildId, date, channelId, messageId (null: still waiting),
+//     by: { id, name }, image, type, width, height, seed, level, at,
+//     started: { userId: ms }, solved: { userId: { seconds, at } },
+//     peeked: { userId: true } } },                    paid to see the picture
 //   links: { token: { guildId, userId, lastUsed } },   personal links
 //   calm: { userId: true } }                           doesn't want sabotage
 // Pictures: data/archive/puzzle-images/ (kept for the album; `archive` is left
@@ -31,8 +36,12 @@ const db = require('../utils/db');
 const { DATA_DIR } = require('../utils/paths');
 const { cleanImage } = require('../utils/cleanImage');
 const { safeFetch } = require('../utils/safeFetch');
-const { isAdmin } = require('../utils/permissions');
+const { isAdmin, denyNonAdmin } = require('../utils/permissions');
+const { runEvery } = require('../utils/schedule');
+const { localDate } = require('../utils/time');
+const { prettyDate } = require('./puzzle');
 const { on } = require('./features');
+const nestcoins = require('./nestcoins');
 
 const IMAGE_DIR = path.join(DATA_DIR, 'archive', 'puzzle-images');
 const MAX_BYTES = 10 * 1048576;
@@ -42,11 +51,12 @@ const REFRESH_MS = 15000; // the card is updated this often while someone puzzle
 const DARK_MS = 45000;
 const TICKLE_MS = 12000; // 8 s on the page, plus the way there
 
+// peek: what a look at the whole picture costs (null: not possible)
 const LEVELS = {
-  easy: { label: 'Easy', emoji: '🟢', pieces: 54 },
-  medium: { label: 'Medium', emoji: '🟡', pieces: 96 },
-  hard: { label: 'Hard', emoji: '🔴', pieces: 150 },
-  special: { label: 'Special', emoji: '🌟', pieces: 294 },
+  easy: { label: 'Easy', emoji: '🟢', pieces: 54, peek: 1000 },
+  medium: { label: 'Medium', emoji: '🟡', pieces: 96, peek: 1000 },
+  hard: { label: 'Hard', emoji: '🔴', pieces: 150, peek: 10000 },
+  special: { label: 'Special', emoji: '🌟', pieces: 294, peek: null },
 };
 const HITS = {
   tickle: { label: 'Tickle', emoji: '🪶', done: 'is being tickled' },
@@ -110,14 +120,27 @@ function tokenFor(guildId, userId, fresh = false) {
   });
 }
 
-/** Can this person see the test channel right now? */
+async function memberOf(guildId, userId) {
+  const members = client?.guilds.cache.get(guildId)?.members;
+  return (
+    members?.cache.get(userId) ||
+    (await members?.fetch(userId).catch(() => null)) ||
+    null
+  );
+}
+
+/** Admin there? For DMs, where an interaction knows nothing about the server. */
+const isAdminOf = async (guildId, userId) =>
+  !!(await memberOf(guildId, userId))?.permissions.has(
+    PermissionFlagsBits.Administrator,
+  );
+
+/** Can this person see the puzzle channel right now? */
 async function mayJoin(guildId, userId) {
-  const guild = client?.guilds.cache.get(guildId);
-  const channel = guild?.channels.cache.get(channelOf(guildId));
-  if (!channel) return false;
-  const member =
-    guild.members.cache.get(userId) ||
-    (await guild.members.fetch(userId).catch(() => null));
+  const channel = client?.guilds.cache
+    .get(guildId)
+    ?.channels.cache.get(channelOf(guildId));
+  const member = channel && (await memberOf(guildId, userId));
   return !!(
     member &&
     channel.permissionsFor(member)?.has(PermissionFlagsBits.ViewChannel)
@@ -141,15 +164,51 @@ async function whoIs(token) {
 
 // ---------- What the page asks for ----------
 
-/** A puzzle this person may open, or null. */
+/** A puzzle this person may open, or null. Before its day: only who sent it. */
 function puzzleFor(who, id) {
   const p = getPuzzle(id);
-  return p && p.guildId === who.guildId ? p : null;
+  return p?.guildId === who.guildId && (p.messageId || p.by.id === who.userId)
+    ? p
+    : null;
+}
+
+/** What a look at the whole picture costs them now. 0: free, null: impossible. */
+function peekPrice(p, { guildId, userId }) {
+  const price = LEVELS[p.level].peek;
+  const free =
+    !p.messageId || // their own picture
+    p.solved[userId] ||
+    p.peeked?.[userId] ||
+    nestcoins.isFreeMode(guildId);
+  return price && free ? 0 : price;
+}
+
+/** Pay for the look, once per puzzle. Returns { ok } or { error }. */
+function peek(who, id) {
+  const p = puzzleFor(who, id);
+  if (!p) return null;
+  const price = peekPrice(p, who);
+  if (price === null) return { error: 'none' };
+  if (!nestcoins.pay(who.guildId, who.userId, price).ok)
+    return { error: 'poor' };
+  if (price)
+    change(s => {
+      (s.puzzles[id].peeked ||= {})[who.userId] = true;
+    });
+  return { ok: true };
 }
 
 function openPuzzle(who, id) {
   const p = puzzleFor(who, id);
   if (!p) return null;
+  // A test run before its day. Other cuts, so the page starts afresh later
+  if (!p.messageId)
+    return {
+      pieces: LEVELS[p.level].pieces,
+      seed: p.seed + 1,
+      solved: false,
+      peek: peekPrice(p, who),
+    };
   const solved = p.solved[who.userId] || null;
   if (!p.started[who.userId])
     change(s => {
@@ -162,6 +221,8 @@ function openPuzzle(who, id) {
     pieces: LEVELS[p.level].pieces,
     seed: p.seed,
     solved: !!solved,
+    peek: peekPrice(p, who),
+    balance: nestcoins.getBalance(who.guildId, who.userId),
     dark: Math.max(0, (effects.dark || 0) - Date.now()),
     chain: !!effects.chain,
   };
@@ -172,7 +233,7 @@ const imageFile = p => path.join(IMAGE_DIR, p.image);
 /** Newest first. A gap says nothing about the picture. */
 function album(who) {
   return Object.entries(store().puzzles || {})
-    .filter(([, p]) => p.guildId === who.guildId)
+    .filter(([, p]) => p.guildId === who.guildId && p.messageId)
     .sort(([, a], [, b]) => b.at - a.at)
     .map(([id, p]) => {
       const solved = p.solved[who.userId];
@@ -197,7 +258,7 @@ const EVENTS = {
 /** Sign of life from the page, every few seconds. Returns what hits them. */
 function ping(who, id, { progress, moved, events }) {
   const p = puzzleFor(who, id);
-  if (!p || p.solved[who.userId]) return { hits: [] };
+  if (!p?.messageId || p.solved[who.userId]) return { hits: [] };
   const now = Date.now();
   let me = live.get(who.userId);
   const isNew = me?.id !== id;
@@ -224,6 +285,7 @@ function ping(who, id, { progress, moved, events }) {
 function finish(who, id, seconds) {
   const p = puzzleFor(who, id);
   if (!p) return null;
+  if (!p.messageId) return { trial: true };
   const place = () => Object.keys(getPuzzle(id).solved).indexOf(who.userId) + 1;
   const before = p.solved[who.userId];
   if (before) return { place: place(), seconds: before.seconds, again: true };
@@ -276,7 +338,9 @@ function card(id) {
       name: 'Puzzling right now',
       value: now.join('\n').slice(0, 1024) || 'Nobody. Be the first!',
     })
-    .setFooter({ text: 'Test: no coins, no streak' });
+    .setFooter({
+      text: 'Test: no coins, no streak. Send me a picture by DM to make a puzzle!',
+    });
   if (solved.length)
     embed.addFields({
       name: 'Solved',
@@ -285,11 +349,6 @@ function card(id) {
   const log = logs.get(id);
   if (log?.length)
     embed.addFields({ name: 'What happened', value: log.join('\n') });
-  if (Math.max(p.width, p.height) < 1000)
-    embed.addFields({
-      name: '⚠️ Small picture',
-      value: 'It will look blurry when people zoom in.',
-    });
 
   const rows = [
     new ActionRowBuilder().addComponents(
@@ -297,20 +356,6 @@ function card(id) {
       button(`pz:del:${id}`, 'Remove', '🗑️'),
     ),
   ];
-  // The number of pieces can't change under someone's hands
-  if (!Object.keys(p.started).length)
-    rows.push(
-      new ActionRowBuilder().addComponents(
-        Object.entries(LEVELS).map(([key, l]) =>
-          button(
-            `pz:level:${id}:${key}`,
-            l.label,
-            l.emoji,
-            key === p.level ? ButtonStyle.Primary : ButtonStyle.Secondary,
-          ),
-        ),
-      ),
-    );
   rows.push(
     new ActionRowBuilder().addComponents(
       Object.entries(HITS).map(([key, h]) =>
@@ -351,17 +396,67 @@ async function tick() {
   for (const id of ids) await refresh(id);
 }
 
-// ---------- Pictures from the channel ----------
+// ---------- Pictures by DM, and the days they wait for ----------
 
 const isPicture = a =>
   a.contentType?.startsWith('image/') ||
   /\.(png|jpe?g|webp|gif|avif|heic)$/i.test(a.name || '');
 
-/** messageCreate: every picture in the test channel becomes a puzzle. */
-async function onMessage(message) {
-  if (message.channel.id !== channelOf(message.guild.id)) return false;
+/** [id, puzzle] of everything that still waits for its day, next one first. */
+const waiting = guildId =>
+  Object.entries(store().puzzles || {})
+    .filter(([, p]) => p.guildId === guildId && !p.messageId)
+    .sort(([, a], [, b]) => a.date.localeCompare(b.date));
+/**
+ * [id, puzzle] of the (other) puzzle on that day, or []. After a missed day a
+ * waiting one can share it with the one that's out: that one counts then.
+ */
+function puzzleOn(guildId, date, except) {
+  const found = Object.entries(store().puzzles || {}).filter(
+    ([id, p]) => p.guildId === guildId && p.date === date && id !== except,
+  );
+  return found.find(([, p]) => p.messageId) || found[0] || [];
+}
+function nextFreeDay(guildId) {
+  let i = 1; // from tomorrow, so there's time to change something
+  while (puzzleOn(guildId, localDate(i))[1]) i++;
+  return localDate(i);
+}
+
+// One after the other: two pictures never get the same day, a puzzle never goes
+// out twice, and there's never more than one picture in memory
+let line = Promise.resolve();
+const inLine = job => {
+  const result = line.then(job);
+  line = result.catch(() => {});
+  return result;
+};
+
+/** A DM to NestBot: every picture becomes a puzzle on the next free day. */
+const onDm = message => inLine(() => receive(message));
+
+async function receive(message) {
   const pictures = [...message.attachments.values()].filter(isPicture);
+  if (!pictures.length) return;
+  const me = message.author.id;
+  const say = content =>
+    message.reply({
+      content,
+      allowedMentions: { parse: [], repliedUser: false },
+    });
+  // shortcut: the first server that fits, fine while NestBot is in one server
+  let guildId = null;
+  for (const g of Object.keys(store().channels || {}))
+    if (!guildId && (await mayJoin(g, me))) guildId = g;
+  if (!guildId) return say('❌ I can’t take puzzle pictures from you.');
+  const admin = await isAdminOf(guildId, me);
+
   for (const a of pictures) {
+    const mine = waiting(guildId).find(([, p]) => p.by.id === me)?.[1];
+    if (mine && !admin)
+      return say(
+        `⏳ Your puzzle for **${prettyDate(mine.date)}** is still waiting. You can send the next picture once it’s out, or remove it first.`,
+      );
     let picture = null;
     let why = 'Only PNG and JPG pictures work (up to 40 megapixels).';
     if (a.size > MAX_BYTES) why = 'The picture is too big (over 10 MB).';
@@ -370,41 +465,191 @@ async function onMessage(message) {
         picture = cleanImage(await module.exports.download(a.url));
       } catch (e) {
         console.error('[PuzzlePage] Picture not loaded:', e.message);
-        why = 'I couldn’t load the picture. Please post it again.';
+        why = 'I couldn’t load the picture. Please send it again.';
       }
-    if (!picture) {
-      await message.reply({
-        content: `❌ ${why}`,
-        allowedMentions: { parse: [], repliedUser: false },
-      });
-      continue;
-    }
-    const id = addPuzzle(message, picture);
-    const sent = await message.reply(card(id));
-    change(s => {
-      s.puzzles[id].messageId = sent.id;
+    if (!picture) await say(`❌ ${why}`);
+    else
+      await message.reply(
+        waitingCard(addPuzzle(guildId, message.author, picture), admin),
+      );
+  }
+}
+
+/** What the sender gets by DM: the day, the difficulty, test run, remove. */
+function waitingCard(id, admin) {
+  const p = getPuzzle(id);
+  const days = [];
+  for (let i = 0; i < 25; i++) {
+    const date = localDate(i);
+    const [, taken] = puzzleOn(p.guildId, date, id);
+    if (taken && (!admin || taken.messageId)) continue;
+    days.push({
+      label: i ? prettyDate(date) : 'Today (goes out right away)',
+      value: date,
+      default: date === p.date,
+      ...(taken && {
+        description:
+          `Taken: ${taken.by.name}’s puzzle moves to the next free day`.slice(
+            0,
+            100,
+          ),
+      }),
     });
   }
-  return pictures.length > 0;
+  const rows = [
+    new ActionRowBuilder().addComponents(
+      Object.entries(LEVELS).map(([key, l]) =>
+        button(
+          `pz:level:${id}:${key}`,
+          l.label,
+          l.emoji,
+          key === p.level ? ButtonStyle.Primary : ButtonStyle.Secondary,
+        ),
+      ),
+    ),
+    new ActionRowBuilder().addComponents(
+      button(`pz:try:${id}`, 'Try it', '🧩'),
+      button(`pz:del:${id}`, 'Remove', '🗑️'),
+    ),
+  ];
+  if (days.length)
+    rows.splice(
+      1,
+      0,
+      new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId(`pz:day:${id}`)
+          .setPlaceholder('Another day')
+          .addOptions(days),
+      ),
+    );
+  return {
+    content:
+      `✅ Puzzle for **${prettyDate(p.date)}** · ${pieceCount(p)} pieces` +
+      '\n🤫 Until then nobody sees the picture. Admins only see the day and that it’s from you.' +
+      (Math.max(p.width, p.height) < 1000
+        ? '\n⚠️ The picture is small, it will look blurry when people zoom in.'
+        : ''),
+    components: rows,
+    allowedMentions: { parse: [], repliedUser: false },
+  };
+}
+
+/** For /admin puzzle queue: days and senders, nothing about the pictures. */
+function queueView(guildId) {
+  const list = waiting(guildId).slice(0, 25);
+  const embed = new EmbedBuilder()
+    .setColor(0xf3b63a)
+    .setTitle('🧩 Puzzle page')
+    .setDescription(
+      list
+        .map(
+          ([, p]) =>
+            `**${prettyDate(p.date)}** · ${LEVELS[p.level].emoji} ${LEVELS[p.level].label} · from <@${p.by.id}>`,
+        )
+        .join('\n') || 'Nothing is waiting.',
+    )
+    .setFooter({ text: 'New ones: send me a picture by DM' });
+  return {
+    embeds: [embed],
+    components: list.length
+      ? [
+          new ActionRowBuilder().addComponents(
+            new StringSelectMenuBuilder()
+              .setCustomId('pz:drop')
+              .setPlaceholder('Remove a puzzle')
+              .addOptions(
+                list.map(([id, p]) => ({
+                  label: `${prettyDate(p.date)}, from ${p.by.name}`.slice(
+                    0,
+                    100,
+                  ),
+                  value: id,
+                })),
+              ),
+          ),
+        ]
+      : [],
+  };
+}
+
+const tell = (userId, content) =>
+  client.users
+    .fetch(userId)
+    .then(u => u.send(content))
+    .catch(() => {}); // DMs closed
+
+/** Put a puzzle on a day. Returns what went wrong, or null. */
+async function setDay(id, date, admin) {
+  const p = getPuzzle(id);
+  if (!p || p.messageId) return null; // removed or out by now
+  const [otherId, other] = puzzleOn(p.guildId, date, id);
+  if (date < localDate(0) || (other && (other.messageId || !admin)))
+    return '❌ That day isn’t free any more. Please pick another one.';
+  change(s => {
+    s.puzzles[id].date = date;
+  });
+  if (other) {
+    const next = nextFreeDay(p.guildId);
+    change(s => {
+      s.puzzles[otherId].date = next;
+    });
+    if (other.by.id !== p.by.id)
+      await tell(
+        other.by.id,
+        `📅 An admin needed the day of your puzzle. It now comes on **${prettyDate(next)}**.`,
+      );
+  }
+  return null;
+}
+
+/** Post the puzzle that's due, one a day per server. Missed days catch up. */
+async function postDue() {
+  if (!on('puzzlepage')) return;
+  const today = localDate(0);
+  for (const [guildId, channelId] of Object.entries(store().channels || {})) {
+    if (puzzleOn(guildId, today)[1]?.messageId) continue;
+    const [id, p] = waiting(guildId)[0] || [];
+    if (!p || p.date > today) continue;
+    try {
+      const channel = await client.channels.fetch(channelId);
+      const sent = await channel.send(card(id));
+      const kept = change(s => {
+        // removed in the meantime
+        if (!s.puzzles[id]) return false;
+        return Object.assign(s.puzzles[id], {
+          date: today,
+          channelId,
+          messageId: sent.id,
+          at: Date.now(),
+        });
+      });
+      if (!kept) await sent.delete();
+    } catch (e) {
+      console.error(`[PuzzlePage] Puzzle #${id} not posted:`, e.message);
+    }
+  }
 }
 
 const download = async url =>
   (await safeFetch(url, { maxBytes: MAX_BYTES })).body;
 
-function addPuzzle(message, { data, type, width, height }) {
+function addPuzzle(guildId, author, { data, type, width, height }) {
   const image = `${crypto.randomBytes(12).toString('hex')}.${type === 'image/png' ? 'png' : 'jpg'}`;
   fs.mkdirSync(IMAGE_DIR, { recursive: true });
   fs.writeFileSync(path.join(IMAGE_DIR, image), data);
+  const date = nextFreeDay(guildId);
   return change(s => {
     const id = String((s.nextId = (s.nextId || 0) + 1));
     s.puzzles[id] = {
-      guildId: message.guild.id,
-      channelId: message.channel.id,
+      guildId,
+      date,
+      channelId: null,
       messageId: null,
       // Not the server nickname: people can buy each other silly ones
       by: {
-        id: message.author.id,
-        name: message.author.globalName || message.author.username,
+        id: author.id,
+        name: author.globalName || author.username,
       },
       image,
       type,
@@ -486,11 +731,81 @@ function hit(id, type, targetId, byId) {
     : `${HITS[type].emoji} Done!`;
 }
 
+/** Buttons under the sender's own picture, in the DM. */
+async function handleDm(interaction, action, id, extra) {
+  const p = getPuzzle(id);
+  const me = interaction.user.id;
+  const out = () => ({
+    content: `🎉 Your puzzle is out: <#${getPuzzle(id).channelId}>`,
+    components: [],
+  });
+  if (p.messageId) return interaction.update(out());
+  if (action === 'del') {
+    removePuzzle(id);
+    return interaction.update({ content: '🗑️ Removed.', components: [] });
+  }
+  if (action === 'try') {
+    if (!pageUrl())
+      return interaction.reply(quiet('😴 The puzzle page is off right now.'));
+    return interaction.reply({
+      ...quiet('🧩 Just a test run for you, it doesn’t count.'),
+      components: [
+        new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setStyle(ButtonStyle.Link)
+            .setLabel('Open puzzle')
+            .setURL(`${pageUrl()}/#${tokenFor(p.guildId, me)}/${id}`),
+        ),
+      ],
+    });
+  }
+  await interaction.deferUpdate();
+  const admin = await isAdminOf(p.guildId, me);
+  if (action === 'level' && Object.hasOwn(LEVELS, extra))
+    change(s => {
+      // not under someone's hands, if it went out just now
+      if (s.puzzles[id] && !s.puzzles[id].messageId)
+        s.puzzles[id].level = extra;
+    });
+  if (action === 'day') {
+    const problem = await inLine(async () => {
+      const wrong = await setDay(id, interaction.values[0], admin);
+      if (!wrong) await postDue(); // "today" goes out right away
+      return wrong;
+    });
+    if (problem) await interaction.followUp(quiet(problem));
+  }
+  if (!getPuzzle(id)) return;
+  return interaction.editReply(
+    getPuzzle(id).messageId ? out() : waitingCard(id, admin),
+  );
+}
+
+/** "Remove a puzzle" in /admin puzzle queue. */
+async function drop(interaction) {
+  if (!isAdmin(interaction)) return denyNonAdmin(interaction);
+  const id = interaction.values[0];
+  const p = getPuzzle(id);
+  if (p?.guildId === interaction.guildId && !p.messageId) {
+    removePuzzle(id);
+    if (p.by.id !== interaction.user.id)
+      await tell(
+        p.by.id,
+        `🗑️ An admin removed your puzzle for **${prettyDate(p.date)}**.`,
+      );
+  }
+  return interaction.update(queueView(interaction.guildId));
+}
+
 async function handleComponent(interaction) {
   const [, action, id, extra] = interaction.customId.split(':');
   const me = interaction.user.id;
+  if (action === 'drop') return drop(interaction);
   const p = getPuzzle(id);
-  if (!p || p.guildId !== interaction.guildId)
+  // Buttons in a DM belong to who sent the picture
+  if (!interaction.guildId && p?.by.id === me)
+    return handleDm(interaction, action, id, extra);
+  if (!p?.messageId || p.guildId !== interaction.guildId)
     return interaction.reply(quiet('❓ This puzzle is gone.'));
 
   if (action === 'play') {
@@ -508,30 +823,19 @@ async function handleComponent(interaction) {
     return interaction.update(playMessage(p.guildId, me, id));
   }
 
-  if (action === 'level' || action === 'del') {
+  if (action === 'del') {
     if (me !== p.by.id && !isAdmin(interaction))
       return interaction.reply(
         quiet(
-          '❌ Only the person who posted the picture and admins can do that.',
+          '❌ Only the person who sent the picture and admins can do that.',
         ),
       );
-    if (action === 'del') {
-      removePuzzle(id);
-      return interaction.update({
-        content:
-          '🗑️ Puzzle removed. The picture above is still in this channel.',
-        embeds: [],
-        components: [],
-      });
-    }
-    if (Object.keys(p.started).length)
-      return interaction.reply(quiet('❌ Someone has already started.'));
-    if (Object.hasOwn(LEVELS, extra))
-      change(s => {
-        s.puzzles[id].level = extra;
-      });
-    cards.delete(id);
-    return interaction.update(card(id));
+    removePuzzle(id);
+    return interaction.update({
+      content: '🗑️ Puzzle removed.',
+      embeds: [],
+      components: [],
+    });
   }
 
   if (action === 'hit' && Object.hasOwn(HITS, extra)) {
@@ -581,6 +885,7 @@ function startPuzzlePage(c) {
     () => tick().catch(e => console.error('[PuzzlePage]', e)),
     REFRESH_MS,
   ).unref();
+  runEvery('PuzzlePage', 10, () => inLine(postDue));
   require('./puzzleWeb').start();
 }
 
@@ -594,12 +899,15 @@ module.exports = {
   whoIs,
   puzzleFor,
   openPuzzle,
+  peek,
   imageFile,
   album,
   ping,
   finish,
   pieceCount,
-  onMessage,
+  onDm,
+  queueView,
+  postDue,
   handleComponent,
   tick,
   download, // replaced in tests

@@ -289,13 +289,14 @@ async function run(
   await onInteraction(i);
   return out;
 }
-/** Click a button (or pick menu values). */
-async function click(customId, user = 'a', values) {
+/** Click a button (or pick menu values). `over`: other values, e.g. for a DM. */
+async function click(customId, user = 'a', values, over = {}) {
   const [i, out] = interaction(values ? 'select' : 'button', {
     user,
     customId,
     values,
   });
+  Object.assign(i, over);
   await onInteraction(i);
   return out;
 }

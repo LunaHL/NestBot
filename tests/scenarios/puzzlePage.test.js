@@ -1,5 +1,5 @@
-// Scenario test: the puzzle page (test feature). Picture in the channel →
-// puzzle → personal link → web server → sabotage → album. Talks to the real
+// Scenario test: the puzzle page (test feature). Picture by DM → its day →
+// puzzle in the channel → personal link → web server → sabotage → album. Talks to the real
 // web server on a free local port; the pictures are made up here.
 // Run: node tests/scenarios/puzzlePage.test.js
 const assert = require('assert');
@@ -7,13 +7,14 @@ const fs = require('fs');
 const net = require('net');
 const zlib = require('zlib');
 const F = require('./fakes');
-const { load, run, click, chat, text, client, channels, MEMBERS } = F;
+const { load, run, click, chat, text, client } = F;
 
 process.env.PUZZLE_URL = 'https://puzzle.test/';
 const features = load('services/features');
 const page = load('services/puzzlePage');
 const web = load('services/puzzleWeb');
 const { cleanImage } = load('utils/cleanImage');
+const { localDate } = load('utils/time');
 const { zipData } = load('utils/backupZip');
 const onMessage = load('events/messageCreate');
 
@@ -111,14 +112,17 @@ const exif = turn =>
   let out = await run('admin', 'page', { channel: ch }, 'admin', {
     group: 'puzzle',
   });
-  assert.match(text(out), /become puzzles now/);
+  assert.match(text(out), /Puzzles go out in/);
   page.startPuzzlePage(client); // the web server's own port may be taken: only logged
   await new Promise(resolve => setTimeout(resolve, 50));
 
-  let files = {};
+  const files = {};
   page.download = async url => files[url];
-  const post = async (user, list, channelId = 'general') => {
-    const { msg } = chat(user, '', channelId);
+  // Sends pictures to NestBot by DM, returns the answers
+  const dm = async (user, list) => {
+    const { msg } = chat(user, '');
+    const answers = [];
+    Object.assign(msg, { guild: null, member: null });
     msg.attachments = new Map(
       list.map(([name, data, size], i) => {
         files[name] = data;
@@ -128,40 +132,118 @@ const exif = turn =>
         ];
       }),
     );
-    const from = ch.sent.length;
-    msg.reply = p => ch.send(p);
+    msg.reply = async p => void answers.push(p);
     await onMessage(msg);
-    return ch.sent.slice(from);
+    assert.ok(!text(answers).includes('"flags"'), 'normal messages');
+    return answers;
   };
+  // Buttons and menus in the DM: no server, no member
+  const press = (customId, user, values) =>
+    click(customId, user, values, { guildId: null, memberPermissions: null });
   const all = () => F.db.read(d => d.puzzlePage.puzzles) || {};
+  const day = localDate;
 
-  // Two pictures at once, one broken, one too big
-  let sent = await post('a', [
-    ['one.png', png(1536, 1024, [secret])],
-    ['two.jpg', jpg(exif(1))],
+  // ---------- Pictures by DM: next free day, one per member ----------
+  let sent = await dm('a', [
     ['broken.png', Buffer.from('nope')],
     ['huge.png', null, 11 * 1048576],
+    ['one.png', png(1536, 1024, [secret])],
+    ['more.png', png(50, 50)],
   ]);
   assert.equal(sent.length, 4);
-  assert.match(text(sent[2].payload), /Only PNG and JPG/);
-  assert.match(text(sent[3].payload), /too big/);
-  assert.deepEqual(Object.keys(all()), ['1', '2']);
-  assert.match(text(sent[0].payload), /96 pieces/);
-  assert.match(text(sent[1].payload), /blurry/, 'small picture');
+  assert.match(text(sent[0]), /Only PNG and JPG/);
+  assert.match(text(sent[1]), /too big/);
+  assert.match(text(sent[2]), /96 pieces/);
+  assert.match(text(sent[3]), /still waiting/, 'one at a time');
+  assert.deepEqual(Object.keys(all()), ['1']);
+  assert.equal(all()[1].date, day(1));
   assert.ok(!fs.readFileSync(page.imageFile(all()[1])).includes('SECRET'));
-  // Text, and pictures in other channels, are left alone
-  assert.equal((await post('a', [])).length, 0);
-  F.hub.permissionsFor = ch.permissionsFor;
-  await post('a', [['x.png', png(50, 50)]], 'hub');
-  assert.equal(Object.keys(all()).length, 2);
+  assert.equal(ch.sent.length, 0, 'nothing in the channel before its day');
+  // Two at once: never the same day. Admins may send several
+  await Promise.all([
+    dm('b', [['two.jpg', jpg(exif(1))]]),
+    dm('admin', [
+      ['x.png', png(900, 900)],
+      ['y.png', png(1200, 900)],
+    ]),
+  ]);
+  assert.deepEqual(
+    Object.values(all()).map(p => [p.by.id, p.date]),
+    [
+      ['a', day(1)],
+      ['b', day(2)],
+      ['admin', day(3)],
+      ['admin', day(4)],
+    ],
+  );
+  // Who can't see the channel can't send any; text and channels are left alone
+  assert.match(text(await dm('c', [['z.png', png(50, 50)]])), /can’t take/);
+  assert.equal((await dm('a', [])).length, 0);
+  const { msg: inChannel } = chat('a');
+  inChannel.attachments = new Map([['0', { name: 'one.png', url: 'one.png' }]]);
+  await onMessage(inChannel);
+  assert.equal(Object.keys(all()).length, 4);
 
-  // ---------- Difficulty: only who posted it, and admins ----------
-  out = await click('pz:level:1:easy', 'b');
-  assert.match(text(out), /Only the person/);
-  out = await click('pz:level:1:easy', 'a');
+  // ---------- Difficulty and day; only admins take a taken day ----------
+  out = await press('pz:level:1:easy', 'a');
   assert.match(text(out), /54 pieces/);
-  out = await click('pz:del:2', 'b');
-  assert.match(text(out), /Only the person/);
+  for (const id of ['pz:level:1:hard', 'pz:del:1', 'pz:try:1'])
+    assert.match(text(await press(id, 'b')), /gone/, 'not their picture');
+  assert.match(text(await click('pz:play:1', 'b')), /gone/, 'not out yet');
+  const daysOf = o =>
+    JSON.parse(text(o))
+      .at(-1)
+      .components[1].components[0].options.map(x => x.value);
+  assert.ok(!daysOf(out).includes(day(2)), 'members only see free days');
+  out = await press('pz:day:1', 'a', [day(2)]);
+  assert.match(text(out), /isn’t free/);
+  assert.equal(all()[1].date, day(1));
+  await press('pz:day:1', 'a', [day(6)]);
+  assert.equal(all()[1].date, day(6));
+  out = await press('pz:level:3:medium', 'admin');
+  assert.ok(daysOf(out).includes(day(2)));
+  F.dms.length = 0;
+  await press('pz:day:3', 'admin', [day(2)]);
+  assert.equal(all()[3].date, day(2));
+  assert.equal(all()[2].date, day(1), 'the other one isn’t lost');
+  assert.match(text(F.dms), /"to":"b".*An admin needed the day/);
+
+  // ---------- What admins see: days and senders, never the picture ----------
+  out = await run('admin', 'queue', {}, 'admin', { group: 'puzzle' });
+  assert.match(text(out), /from <@a>/);
+  assert.ok(!text(out).includes(all()[1].image) && !text(out).includes('http'));
+  assert.match(text(await click('pz:drop', 'b', ['1'])), /Only admins/);
+  await click('pz:drop', 'admin', ['4']);
+  assert.deepEqual(Object.keys(all()), ['1', '2', '3']);
+  await page.postDue();
+  assert.equal(ch.sent.length, 0, 'nothing is due today');
+
+  // ---------- Test run; "Today" goes out right away, once a day ----------
+  assert.match(text(await press('pz:try:1', 'a')), /test run/);
+  const sender = { guildId: 'g', userId: 'a' };
+  assert.equal(page.puzzleFor({ guildId: 'g', userId: 'admin' }, '1'), null);
+  assert.equal(page.openPuzzle(sender, '1').seed, all()[1].seed + 1);
+  assert.deepEqual(page.finish(sender, '1', 5), { trial: true });
+  assert.deepEqual(page.album(sender), [], 'not even a gap');
+  assert.deepEqual([all()[1].started, all()[1].solved], [{}, {}]);
+  out = await press('pz:day:1', 'a', [day(0)]);
+  assert.match(text(out), /is out/);
+  assert.equal(ch.sent.length, 1);
+  assert.match(text(await press('pz:level:1:hard', 'a')), /is out/);
+  assert.equal(all()[1].level, 'easy');
+  assert.match(text(await press('pz:day:2', 'b', [day(0)])), /isn’t free/);
+  // NestBot was off for a while: the oldest first, still only one a day
+  F.db.perform(d => {
+    const { puzzles } = d.puzzlePage;
+    Object.assign(puzzles[1], { date: day(-1), at: Date.now() - 864e5 });
+    puzzles[2].date = day(-1);
+    puzzles[3].date = day(0);
+  });
+  await page.postDue();
+  await page.postDue();
+  assert.equal(ch.sent.length, 2);
+  assert.ok(all()[2].messageId && !all()[3].messageId);
+  sent = ch.sent;
 
   // ---------- Personal links ----------
   const linkOf = o =>
@@ -199,6 +281,7 @@ const exif = turn =>
     '/api/album',
     '/api/puzzle?id=1',
     '/api/image?id=1',
+    '/api/peek?id=1',
     '/api/nope',
     '/nope',
   ])
@@ -217,8 +300,6 @@ const exif = turn =>
   r = await get('/api/image?id=1', A);
   assert.equal(r.headers.get('content-type'), 'image/png');
   assert.ok(Buffer.from(await r.arrayBuffer()).equals(png(1536, 1024)));
-  out = await click('pz:level:1:hard', 'a');
-  assert.match(text(out), /already started/);
 
   // Broken requests don't stop anything
   assert.equal((await get('/api/ping?id=1', A, '{not json')).status, 200);
@@ -238,7 +319,6 @@ const exif = turn =>
   await page.tick();
   const cardText = () => text(sent[0].payload);
   assert.match(cardText(), /<@b> · \*\*43%\*\* · moving pieces/);
-  assert.ok(!cardText().includes('pz:level'), 'no change once started');
 
   out = await click('pz:hit:2:tickle', 'a');
   assert.match(text(out), /Nobody is puzzling/);
@@ -273,6 +353,33 @@ const exif = turn =>
   );
   out = await click('pz:hit:1:tickle', 'a');
   assert.ok(!text(out).includes('Who?'), 'b isn’t offered any more');
+
+  // ---------- A look at the whole picture costs coins, once ----------
+  const nestcoins = load('services/nestcoins');
+  const setLevel = level =>
+    F.db.perform(d => {
+      d.puzzlePage.puzzles[1].level = level;
+    });
+  const buy = token => json('/api/peek?id=1', token, {});
+  nestcoins.addCoins('g', 'b', 10500);
+  let opened = await json('/api/puzzle?id=1', B);
+  assert.deepEqual([opened.peek, opened.balance], [1000, 10500]);
+  setLevel('special');
+  assert.equal((await json('/api/puzzle?id=1', B)).peek, null);
+  assert.equal((await buy(B)).error, 'none');
+  setLevel('hard');
+  assert.equal((await json('/api/puzzle?id=1', B)).peek, 10000);
+  assert.equal((await buy(A)).error, 'poor');
+  assert.equal(nestcoins.getBalance('g', 'b'), 10500);
+  assert.deepEqual(await Promise.all([buy(B), buy(B)]), [
+    { ok: true },
+    { ok: true },
+  ]);
+  assert.equal(nestcoins.getBalance('g', 'b'), 500, 'paid once');
+  opened = await json('/api/puzzle?id=1', B);
+  assert.deepEqual([opened.peek, opened.balance], [0, 500]);
+  assert.equal((await get('/api/peek?id=1', undefined, {})).status, 404);
+  setLevel('easy');
 
   // ---------- Finished ----------
   const coins = text(F.db.read(d => d.nestcoins || {}));
@@ -318,6 +425,7 @@ const exif = turn =>
   await click('pz:del:1', 'admin');
   assert.ok(!all()[1] && !fs.existsSync(file));
   assert.match(text(await click('pz:play:1', 'a')), /gone/);
+  assert.match(text(await click('pz:del:2', 'a')), /Only the person/);
   features.set('puzzlepage', false);
   assert.equal((await get('/api/album', A)).status, 404, 'switched off');
   assert.match(text(await click('pz:play:2', 'a')), /switched off/);

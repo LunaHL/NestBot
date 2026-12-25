@@ -892,11 +892,13 @@ async function report() {
       await api('done?id=' + PUZZLE_ID, { seconds: Math.round(G.time / 1000) })
     ).json();
     show(
-      r.error
-        ? 'That was too fast to count.'
-        : r.again
-          ? 'It’s already in your album.'
-          : `You are number ${r.place}!`,
+      r.trial
+        ? 'This was just a test run.'
+        : r.error
+          ? 'That was too fast to count.'
+          : r.again
+            ? 'It’s already in your album.'
+            : `You are number ${r.place}!`,
     );
   } catch (e) {
     if (e.status)
@@ -1201,10 +1203,59 @@ $('bEdges').onclick = () => {
   toggle('bEdges', edgesOnly);
   dirty = true;
 };
-$('bPreview').onclick = () => {
+// A look at the whole picture costs NestCoins, once per puzzle
+let peek = 0; // the price; 0: free or paid, null: not with this difficulty
+const coins = n => `${n.toLocaleString('en-US')} NestCoins`;
+function setPeek(price) {
+  peek = price;
+  $('bPreview').hidden = price === null;
+  $('bPreview').setAttribute(
+    'aria-label',
+    price ? `Show the picture for ${coins(price)}` : 'Show the picture',
+  );
+}
+function togglePreview() {
   const p = $('preview');
   p.hidden = !p.hidden;
   toggle('bPreview', !p.hidden);
+}
+function askPeek(text, price) {
+  $('peekText').textContent = text;
+  $('bPeekYes').hidden = !price;
+  $('bPeekYes').disabled = false;
+  if (price) $('bPeekYes').textContent = `Pay ${coins(price)}`;
+  if (!$('peek').open) $('peek').showModal();
+}
+$('bPreview').onclick = async () => {
+  if (!peek || G.done) return togglePreview();
+  try {
+    // Fresh numbers: they may have spent coins in the meantime
+    const p = await (await api('puzzle?id=' + PUZZLE_ID)).json();
+    setPeek(p.peek);
+    if (!peek) return togglePreview();
+    askPeek(
+      p.balance < peek
+        ? `That costs ${coins(peek)}, and you have ${coins(p.balance)}.`
+        : `You have ${coins(p.balance)}. You only pay once for this puzzle.`,
+      p.balance >= peek && peek,
+    );
+  } catch {
+    askPeek('No connection. Try again in a moment.');
+  }
+};
+$('bPeekNo').onclick = () => $('peek').close();
+$('bPeekYes').onclick = async () => {
+  $('bPeekYes').disabled = true;
+  try {
+    const r = await (await api('peek?id=' + PUZZLE_ID, {})).json();
+    if (r.error) return askPeek('You don’t have enough NestCoins any more.');
+    setPeek(0);
+    $('peek').close();
+    if ($('preview').hidden) togglePreview();
+  } catch {
+    // Asking again is safe: NestBot never charges twice for one puzzle
+    askPeek('No connection. Try again, you won’t pay twice.', peek);
+  }
 };
 $('bTidy').onclick = () => {
   if (!G.done) {
@@ -1327,6 +1378,7 @@ toggle('bSound', soundOn);
     p.seed,
     saved?.seed === p.seed && saved.n === p.pieces ? saved : null,
   );
+  setPeek(p.peek);
   if (!G.done && p.dark) blindfold(p.dark);
   if (!G.done && p.chain) chain();
   requestAnimationFrame(render);

@@ -12,6 +12,7 @@ const {
 const achievements = require('../services/achievements');
 const history = require('../services/history');
 const puzzles = require('../services/puzzle');
+const { on } = require('../services/features');
 const { isAdmin, denyNonAdmin } = require('../utils/permissions');
 const { localDate } = require('../utils/time');
 
@@ -180,7 +181,7 @@ module.exports = {
           opt
             .setName('channel')
             .setDescription(
-              'Pictures posted here become puzzles. Whoever sees it can join',
+              'Puzzles go out here. Whoever sees it can join and send pictures',
             )
             .addChannelTypes(ChannelType.GuildText)
             .setRequired(true),
@@ -318,7 +319,7 @@ module.exports = {
       const bot = channel.permissionsFor?.(interaction.guild.members.me);
       return interaction.reply({
         content:
-          `✅ Pictures posted in <#${channel.id}> become puzzles now. Everyone who can see the channel can join.` +
+          `✅ Puzzles go out in <#${channel.id}> now, one a day. Everyone who can see the channel can join, and send me pictures by DM.` +
           (open ? '\n⚠️ The whole server can see this channel.' : '') +
           (bot &&
           !bot.has([
@@ -338,8 +339,12 @@ module.exports = {
     // ==== /puzzle queue ====
     if (sub === 'queue') {
       const queue = puzzles.getQueue();
+      const page = on('puzzlepage')
+        ? require('../services/puzzlePage').queueView(guildId)
+        : {};
       if (!queue.length) {
         return interaction.reply({
+          ...page,
           content: '📭 No puzzles scheduled. Add one with `/admin puzzle set`.',
           flags: 64,
         });
@@ -352,6 +357,7 @@ module.exports = {
         return `**${date}**${date === today ? ' (today)' : ''} · ${diff.emoji} ${diff.label} · code \`${p.code}\`${solved} · [link](<${p.link}>)`;
       });
       return interaction.reply({
+        ...page,
         content:
           `🗓️ **Puzzle queue** (${queue.length})\n${lines.join('\n')}` +
           (queue.length > 25 ? `\n…and ${queue.length - 25} more` : ''),

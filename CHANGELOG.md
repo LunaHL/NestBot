@@ -1,5 +1,15 @@
 # NestBot Changelog
 
+## V 1.31 (December 2026)
+
+**Changed (puzzle page, still a test)**
+- 🤫 **Pictures by DM:** send NestBot a picture by DM instead of posting it in the channel. It waits for its day (the next free one, or pick another), then the puzzle goes out in the puzzle channel by itself, one a day. Until then admins only see the day and who sent it, never the picture
+- Everyone who can see the puzzle channel can send one, and the next one once that is out. Admins can send as many as they like
+- Only admins can take a day that's already taken. The other puzzle isn't lost, it moves to the next free day, and its sender gets a DM
+- Difficulty, day, a test run and remove are buttons in the DM. Pictures posted in the channel are no longer turned into puzzles
+- 👀 The small picture on the puzzle page now costs NestCoins, once per puzzle: 1,000 for Easy and Medium, 10,000 for Hard. Special doesn't have it. The page asks before anything is taken, and it's free once you've solved the puzzle
+- `/admin puzzle queue` also shows the waiting puzzles and can remove them
+
 ## V 1.30.1 (December 2026)
 
 **Fixed**

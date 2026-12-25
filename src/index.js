@@ -17,7 +17,7 @@ process.on('unhandledRejection', error => {
   console.error('❌ Unhandled error:', error);
   maintainer.reportError('Unhandled error', error);
 });
-const { Client, GatewayIntentBits, Events } = require('discord.js');
+const { Client, GatewayIntentBits, Events, Partials } = require('discord.js');
 const { loadCommands } = require('./utils/commands');
 const { deployCommands } = require('./deploy-commands');
 const onReady = require('./events/ready');
@@ -34,6 +34,7 @@ const BASE_INTENTS = [
   GatewayIntentBits.GuildMessages,
   GatewayIntentBits.MessageContent,
   GatewayIntentBits.GuildVoiceStates,
+  GatewayIntentBits.DirectMessages, // puzzle pictures
 ];
 const PRIVILEGED_INTENTS = [
   GatewayIntentBits.GuildMembers,
@@ -45,6 +46,7 @@ function makeClient(privileged) {
     intents: privileged
       ? [...BASE_INTENTS, ...PRIVILEGED_INTENTS]
       : BASE_INTENTS,
+    partials: [Partials.Channel], // without it, DMs never arrive
   });
   client.privilegedIntents = privileged;
   client.commands = new Map(loadCommands().map(c => [c.data.name, c]));
