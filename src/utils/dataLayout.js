@@ -20,6 +20,7 @@ const LAYOUT = {
     'puzzles',
     'puzzleSettings',
     'puzzleStreaks',
+    'puzzlePage', // 🧩 the puzzle page (test): puzzles, personal links
     'nestwordDaily',
     'nestwordUsers',
     'wordleApp', // coins for the Discord Wordle app

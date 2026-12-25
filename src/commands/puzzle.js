@@ -1,6 +1,8 @@
 // /puzzle: the Puzzle of the Day. Only the Discord side lives here.
 // Logic, rewards and the daily announcement: src/services/puzzle.js.
 const {
+  ChannelType,
+  PermissionFlagsBits,
   SlashCommandBuilder,
   ActionRowBuilder,
   ModalBuilder,
@@ -169,7 +171,24 @@ module.exports = {
             .setDescription('Date YYYY-MM-DD')
             .setRequired(true),
         ),
+    )
+    .addSubcommand(sub =>
+      sub
+        .setName('page')
+        .setDescription('Test: the channel for the puzzle page (admins only)')
+        .addChannelOption(opt =>
+          opt
+            .setName('channel')
+            .setDescription(
+              'Pictures posted here become puzzles. Whoever sees it can join',
+            )
+            .addChannelTypes(ChannelType.GuildText)
+            .setRequired(true),
+        ),
     ),
+
+  // Invisible until switched on with /settings features
+  subFeatures: { page: 'puzzlepage' },
 
   async execute(interaction) {
     const sub = interaction.options.getSubcommand();
@@ -288,6 +307,34 @@ module.exports = {
       });
     }
 
+    // ==== /puzzle page ====
+    if (sub === 'page') {
+      const page = require('../services/puzzlePage');
+      const channel = interaction.options.getChannel('channel');
+      page.setChannel(guildId, channel.id);
+      const open = channel
+        .permissionsFor?.(interaction.guild.roles.everyone)
+        ?.has(PermissionFlagsBits.ViewChannel);
+      const bot = channel.permissionsFor?.(interaction.guild.members.me);
+      return interaction.reply({
+        content:
+          `✅ Pictures posted in <#${channel.id}> become puzzles now. Everyone who can see the channel can join.` +
+          (open ? '\n⚠️ The whole server can see this channel.' : '') +
+          (bot &&
+          !bot.has([
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.ReadMessageHistory,
+          ])
+            ? '\n⚠️ I can’t read or write there yet. Add me to the channel.'
+            : '') +
+          (page.pageUrl()
+            ? ''
+            : '\n⚠️ The puzzle page has no address yet: set `PUZZLE_URL` in `.env` and restart.'),
+        flags: 64,
+      });
+    }
+
     // ==== /puzzle queue ====
     if (sub === 'queue') {
       const queue = puzzles.getQueue();
@@ -340,5 +387,6 @@ Object.assign(
     'set',
     'queue',
     'remove',
+    'page',
   ]),
 );

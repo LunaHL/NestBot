@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Puzzle</title>
+  <body>
+    <script>
+      addEventListener('hashchange', () => location.reload());
+      fetch('/api/app', {
+        headers: {
+          authorization: 'Bearer ' + location.hash.slice(1).split('/')[0],
+        },
+      })
+        .then(r => (r.ok ? r.text() : Promise.reject()))
+        .then(t => {
+          document.open();
+          document.write(t);
+          document.close();
+        })
+        .catch(() => {
+          document.body.textContent =
+            'This link doesn’t work any more. Get a new one where you found it.';
+        });
+    </script>
+  </body>
+</html>

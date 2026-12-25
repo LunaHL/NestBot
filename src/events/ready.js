@@ -20,6 +20,7 @@ module.exports = function onReady(client) {
   nestword.initDailyPicker(); // picks today's word
   startScoreboard(client); // posts yesterday's results after midnight
   startPuzzleAnnouncer(client); // posts today's puzzle in the puzzle channel
+  require('../services/puzzlePage').startPuzzlePage(client); // puzzle page (test): web server, live cards
   startWordle(client); // pays Wordle app results the bot missed while offline
   startWatch(client); // movie nights: reminders, rooms, live clocks
   startNicknames(client); // gives paid nicknames back when their time is up

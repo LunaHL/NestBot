@@ -42,6 +42,8 @@ test via `run.js`.
 - `mods.test.js`: BC mod watcher, warnings and buttons, security fixes and reports, possible holes, warnings for several mods, `/modcheck` (no network: made-up mods), blocked addresses, `/hacked` stays private
 - `suggestions.test.js`: ideas, 👍/👎 votes, admin status, DM to the author
 
+- `puzzlePage.test.js`: the puzzle page: hidden data in pictures, links, the real web server on a local port, sabotage, album
+
 - `reminders.test.js`: DMs only for unfinished puzzle / NestWord / daily coins, once a day
 
 - `data.test.js`: the data folders: splitting the old `nestbot.json`, saving only changed files, backups, broken files, restore

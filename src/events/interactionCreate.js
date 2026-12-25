@@ -11,9 +11,12 @@ const EXTRA_HANDLERS = {
   get usermenu() {
     return require('../commands/userMenu');
   },
+  get pz() {
+    return require('../services/puzzlePage');
+  },
 };
 // …and the feature they belong to (/settings features)
-const EXTRA_FEATURES = { hub: 'hub', usermenu: 'usermenu' };
+const EXTRA_FEATURES = { hub: 'hub', usermenu: 'usermenu', pz: 'puzzlepage' };
 
 const features = () => require('../services/features');
 const maintainer = () => require('../services/maintainer');

@@ -40,6 +40,8 @@ used. Members who already qualify get it the next time they do something.
 | `easter.js` | Egg hunt, 🐰 Bunny Girl outfit and bunny party, egg painting, Easter results (job every 5 min) |
 | `gag.js` | Gagging: who is gagged and until when, garbling text, and handling messages of gagged members (delete, repost garbled, double the gag on spam) |
 | `puzzle.js` | Puzzle of the Day: setting (with date/link checks), solving (tries limit, first-solver bonus), queue, leaderboard, the puzzle card and the daily announcement in the puzzle channel. Rewards and limits are at the top of the file |
+| `puzzlePage.js` | 🧩 Test: the puzzle page. Pictures from the test channel, personal links, who is puzzling right now, sabotage, album. No coins | `/admin puzzle page`, `messageCreate`, buttons `pz:…` |
+| `puzzleWeb.js` | The web server behind it (only 127.0.0.1, only with `PUZZLE_URL`). The page itself: `src/web/puzzle/` | `puzzlePage.js` |
 | `settings.js` | Server settings changed with `/settings` (streak mode, free mode), stored per server |
 | `wordle.js` | Wordle app rewards: recognizes the app's daily results message in the Wordle channel, reads who got which score (from @mentions or names), pays coins once per day, keeps Wordle stats. Rewards table at the top of the file |
 | `watch.js` | Movie nights: planning, the calendar in #movies, Discord events, private rooms, check-in, countdown, the live clock, pauses, checkpoints, reminders and auto-close |

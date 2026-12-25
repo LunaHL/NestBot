@@ -6,7 +6,8 @@ Small helpers used all over the bot.
 |---|---|
 | `db.js` | The database: one file per top-level key in `data/<folder>/<key>.json`, one object in memory. `db.read(data => …)` to look something up, `db.perform(data => …)` to change something. Changes are saved within 2 seconds (only changed files), crash-safe, with a daily backup. A broken file is restored from its newest backup at startup. An old single `data/nestbot.json` is imported into the folders |
 | `zip.js` | `zipFolder(dir, skip)`: a folder as a ZIP in memory (no extra package) |
-| `backupZip.js` | `zipData()`: all bot data as a ZIP (without backups/, examples/, temp files). Doesn't load `db.js`, so the menu can use it next to the running bot |
+| `backupZip.js` | `zipData()`: all bot data as a ZIP (without backups/, examples/, temp files, puzzle page pictures). Doesn't load `db.js`, so the menu can use it next to the running bot |
+| `cleanImage.js` | `cleanImage(buffer)`: checks a PNG/JPG by its content and removes hidden data (AI prompts, camera data, places). `null` = not a usable picture |
 | `dataLayout.js` | Which data folder each key goes into (`nestcoins` → `economy/`). New keys not listed here land in `other/` |
 | `time.js` | Dates in the server's time zone (`TIMEZONE` in `.env`): `localDate()` = today as `"YYYY-MM-DD"`, `localDate(-1)` = yesterday, `nowInTZ()`, `formatDate()`, `isHalloween()`, `daysUntilHalloween()`, `zonedToUtc(date, time)` (server time → timestamp, handles summer time), `discordTime(ms)` (shows in each viewer's own time zone) |
 | `schedule.js` | `runEvery(name, minutes, job)`: runs a background job now and then regularly; errors are logged instead of crashing the bot |

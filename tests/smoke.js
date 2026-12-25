@@ -20,6 +20,7 @@ process.env.NESTBOT_DATA_DIR = tmp;
 process.env.GEMINI_API_KEY = '';
 process.env.MAINTAINER_ID = '';
 process.env.TMDB_TOKEN = '';
+process.env.PUZZLE_URL = ''; // no web server from tests
 fs.writeFileSync(
   path.join(tmp, 'nestbot.json'),
   JSON.stringify({

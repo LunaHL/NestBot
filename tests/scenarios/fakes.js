@@ -11,6 +11,7 @@ process.env.NESTBOT_DATA_DIR = fs.mkdtempSync(
 );
 process.env.TIMEZONE ||= 'Europe/Berlin';
 process.env.TMDB_TOKEN = ''; // no real TMDB calls in tests
+process.env.PUZZLE_URL = ''; // no web server from tests
 // Empty instead of deleted: dotenv (loaded by the bot's files) never
 // overwrites a variable that exists, so the real .env can't sneak them back.
 // No real AI, no DMs to the maintainer from tests.

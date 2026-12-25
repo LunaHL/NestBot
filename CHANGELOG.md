@@ -1,5 +1,14 @@
 # NestBot Changelog
 
+## V 1.30 (December 2026)
+
+**New (test, off by default)**
+- 🧩 **Puzzle page:** drop a picture into the test channel (`/admin puzzle page channel:`) and NestBot makes a jigsaw out of it, on its own web page. No code in the picture, no other site. Everyone who can see the channel can join with a personal link
+- 😈 **Sabotage:** the card shows who is puzzling right now. Tickle them (the piece jumps out of their hand), blindfold them or chain their pieces. Whoever doesn't want that switches it off under “Play”
+- 📖 **Album:** every solved picture with time and who posted it, with gaps for the ones still open
+- Hidden data in pictures (AI prompts, camera data, places) is removed
+- No coins, streaks or leaderboard yet, and the Puzzle of the Day stays as it is. Needs `PUZZLE_URL` in `.env` and a tunnel, see `.env.example`
+
 ## V 1.29.1 (December 2026)
 
 **Fixed**

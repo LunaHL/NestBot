@@ -30,6 +30,13 @@ module.exports = async function onMessage(message) {
     // 2. Gagged members: their message is replaced by a garbled version
     if (on('gag') && (await gag.handleGaggedMessage(message))) return;
 
+    // Puzzle page (test): a picture in its channel becomes a puzzle
+    if (
+      on('puzzlepage') &&
+      (await require('../services/puzzlePage').onMessage(message))
+    )
+      return;
+
     // Easter: bunnies hop, eggs hide under messages
     const easter = require('../services/easter');
     await easter.maybeHop(message);

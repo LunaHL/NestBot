@@ -43,6 +43,7 @@ Switched-off features are hidden (command, subcommand, `/help`); see [`../config
 | | `/puzzle history` | Past puzzles, optionally which ones a user solved |
 | | `/admin puzzle set` 🔒 | Set a puzzle for a date (or `append` = next free day). Setting the same day again replaces it but keeps its solvers |
 | | `/admin puzzle queue` 🔒 / `remove` 🔒 | Today's and upcoming puzzles with their codes; remove one |
+| | `/admin puzzle page` 🔒 | Test (feature `puzzlepage`): the channel where pictures become puzzles on NestBot's own page |
 
 **Wordle app** (the Wordle activity in Discord): no command. NestBot reads the
 app's daily results in the Wordle channel (`/settings channels wordle:`) and
