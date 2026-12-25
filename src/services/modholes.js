@@ -450,6 +450,7 @@ function findHoles(buffer, { memoryMb = MEMORY_MB } = {}) {
       return reject(new Error('Not enough free memory right now.'));
     const child = fork(__filename, [], {
       env: { MODHOLES: '1' },
+      cwd: '/', // not writable: out of memory would leave a huge core file
       execArgv: [`--max-old-space-size=${memoryMb}`, '--max-semi-space-size=2'],
       serialization: 'advanced',
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],

@@ -1,5 +1,10 @@
 # NestBot Changelog
 
+## V 1.30.1 (December 2026)
+
+**Fixed**
+- When the search for possible holes ran out of memory, it could leave a crash file (`core`, up to 700 MB) in the bot's folder
+
 ## V 1.30 (December 2026)
 
 **New (test, off by default)**
