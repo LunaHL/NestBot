@@ -1,5 +1,11 @@
 # NestBot Changelog
 
+### V 1.33.5 (December 2026)
+
+**Changed (puzzle page)**
+
+- Whoever comes back after a break of 10 minutes or more gets a new message at the bottom again. After a short one (switching apps, a restart of the bot) it stays where it is
+
 ### V 1.33.4 (December 2026)
 
 **Changed (puzzle page)**

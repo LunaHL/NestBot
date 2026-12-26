@@ -368,7 +368,7 @@ const exif = turn =>
   assert.ok(!text(first.payload).includes('pz:hit'));
   assert.match(text(await click('pz:hit:1:tickle:b', 'a')), /don’t want/);
   await click('pz:calm:1', 'b');
-  // Page closed: a break. Back again: the same message, it stays where it is
+  // Page closed: a break. Back soon: the same message, it stays where it is
   await ping(B, { progress: 44 });
   await later(50000, () => page.tick());
   assert.match(text(first.payload), /<@b> is taking a break.*\*\*44%/);
@@ -379,6 +379,15 @@ const exif = turn =>
   assert.equal(ch.sent.length, count, 'no new message');
   assert.ok(!first.deleted && messageOf('b') === first);
   assert.match(text(first.payload), /60%.*pz:hit:1:tickle:b/);
+  // Back after a long break: a new message at the bottom, the old one goes
+  await later(50000, () => page.tick());
+  await later(11 * 60000, async () => {
+    await ping(B, { progress: 60 });
+    await wait();
+  });
+  assert.equal(ch.sent.length, count + 1);
+  assert.ok(first.deleted && messageOf('b') !== first);
+  assert.match(text(messageOf('b').payload), /60%.*pz:hit:1:tickle:b/);
   // Someone deletes the message: they get a new one
   const { fetch: fetchMessage } = ch.messages;
   ch.messages.fetch = async () => {

@@ -65,6 +65,7 @@ const IMAGE_DIR = path.join(DATA_DIR, 'archive', 'puzzle-images');
 const MAX_BYTES = 10 * 1048576;
 const LINK_DAYS = 7; // a personal link ends this long after its last use
 const GONE_MS = 40000; // no sign of life for this long: not puzzling any more
+const LONG_BREAK_MS = 10 * 60000; // back after this long: a new message at the bottom
 const REFRESH_MS = 15000; // the card is updated this often while someone puzzles
 const DARK_MS = 45000;
 const TICKLE_MS = 12000; // 8 s on the page, plus the way there
@@ -713,13 +714,19 @@ const updatePlayer = (id, userId) =>
       });
     try {
       const channel = await client.channels.fetch(p.channelId);
-      if (!mine) {
+      const longBreak =
+        mine &&
+        now &&
+        !mine.live &&
+        Date.now() - (mine.leftAt || 0) >= LONG_BREAK_MS;
+      if (!mine || longBreak) {
         const sent = await channel.send(payload);
         remember({ messageId: sent.id, live: now });
+        if (mine) await dropMessage(channel, mine.messageId);
       } else {
         const message = await channel.messages.fetch(mine.messageId);
         await message.edit(payload);
-        if (mine.live !== now) remember({ live: now });
+        if (mine.live !== now) remember({ live: now, leftAt: Date.now() });
       }
       cards.set(key, text);
     } catch (e) {
