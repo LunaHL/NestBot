@@ -19,6 +19,20 @@ function makeCanvas(w, h) {
   return c;
 }
 
+/**
+ * A canvas we paint once and keep: in normal memory. On the graphics card the
+ * browser can lose it at any time, and only the pieces' shadows are left.
+ */
+function keptCanvas(w, h) {
+  const c = makeCanvas(w, h);
+  c.getContext('2d', { willReadFrequently: true });
+  c.addEventListener('contextrestored', () => {
+    save(); // empty after all: start again from what's saved
+    location.reload();
+  });
+  return c;
+}
+
 // ---------- The cut ----------
 function gridFor(n, w, h) {
   const cols = Math.max(2, Math.round(Math.sqrt((n * w) / h)));
@@ -100,6 +114,10 @@ const table = $('table'),
 const still = makeCanvas(1, 1),
   stillCtx = still.getContext('2d', { alpha: false });
 const cam = { x: 0, y: 0, s: 1 }; // screen = (world - cam) * s
+for (const c of [table, still])
+  c.addEventListener('contextrestored', () => {
+    dirty = true;
+  });
 let vw = 0,
   vh = 0,
   dpr = 1;
@@ -121,7 +139,7 @@ function buildGame(pic, n, seed, saved) {
     ch = H / rows,
     m = Math.ceil(Math.max(cw, ch) * 0.36);
   const q = Math.min(1.35, Math.max(1, 1 / k)); // resolution of the pieces
-  const img = makeCanvas(W * q, H * q),
+  const img = keptCanvas(W * q, H * q),
     ig = img.getContext('2d');
   ig.imageSmoothingQuality = 'high';
   ig.drawImage(src, 0, 0, img.width, img.height);
@@ -134,9 +152,9 @@ function buildGame(pic, n, seed, saved) {
     th = Math.ceil(bh * q),
     sw = Math.ceil(bw / 2),
     shh = Math.ceil(bh / 2);
-  const sheet = makeCanvas(tw * cols, th * rows),
+  const sheet = keptCanvas(tw * cols, th * rows),
     b = sheet.getContext('2d'),
-    shadows = makeCanvas(sw * cols, shh * rows),
+    shadows = keptCanvas(sw * cols, shh * rows),
     s = shadows.getContext('2d');
   for (let y = 0; y < rows; y++)
     for (let x = 0; x < cols; x++) {
@@ -783,7 +801,6 @@ function slip(now) {
   tone(320, 0.12, 0.18);
   sortGroups();
   dirty = true;
-  events.push('slip');
 }
 function drawDark(now) {
   const r = Math.min(vw, vh) * 0.17,
@@ -876,7 +893,7 @@ function drawKey(c, p, g) {
 // ---------- NestBot ----------
 // The link is …/#<token>/<puzzle id>; without an id only the album opens
 const [TOKEN, PUZZLE_ID] = location.hash.slice(1).split('/');
-const events = []; // what NestBot should hear about: slip, unchained, nochain
+const events = []; // what NestBot should hear about: unchained, nochain
 let finishText = '';
 async function api(path, body) {
   const r = await fetch('/api/' + path, {

@@ -369,11 +369,8 @@ function album(who) {
     });
 }
 
-const EVENTS = {
-  slip: '🪶 A piece jumped out of their hand!',
-  unchained: '🔓 They broke free.',
-  nochain: '⛓️ Too few loose pieces left to chain.',
-};
+// The page says: the chain is off, or there were too few pieces to chain
+const UNCHAINED = ['unchained', 'nochain'];
 
 /** Sign of life from the page, every few seconds. Returns what hits them. */
 function ping(who, id, { progress, moved, events }) {
@@ -390,14 +387,9 @@ function ping(who, id, { progress, moved, events }) {
   me.seenAt = now;
   me.progress = Math.max(0, Math.min(99, Math.floor(Number(progress)) || 0));
   if (moved) me.movedAt = now;
-  const known = (Array.isArray(events) ? events : [])
-    .slice(0, 5)
-    .filter(e => Object.hasOwn(EVENTS, e));
-  for (const e of known) {
-    if (e !== 'slip') delete me.effects.chain;
-    addLog(id, who.userId, EVENTS[e]);
-  }
-  if (isNew || known.length) updatePlayer(id, who.userId);
+  if (Array.isArray(events) && events.some(e => UNCHAINED.includes(e)))
+    delete me.effects.chain;
+  if (isNew) updatePlayer(id, who.userId);
   return { hits: me.hits.splice(0) };
 }
 
@@ -1154,6 +1146,8 @@ function playMessage(guildId, userId, id, fresh) {
 function hit(id, type, targetId, byId) {
   const target = playing(id, targetId);
   if (!target) return '💨 Too late, they aren’t puzzling any more.';
+  if (targetId === byId)
+    return '😄 That’s you! These buttons are for the others.';
   if (isCalm(targetId)) return '🕊️ They don’t want to be sabotaged.';
   if ((target.effects[type] || 0) > Date.now())
     return '⏳ That’s already on them. Try something else.';

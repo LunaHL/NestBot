@@ -347,6 +347,7 @@ const exif = turn =>
   assert.match(text(first.payload), /pz:hit:1:tickle:b/);
   assert.ok(!cardText().includes('<@b>') && !cardText().includes('pz:hit'));
 
+  assert.match(text(await click('pz:hit:1:dark:b', 'b')), /That’s you/);
   assert.match(text(await click('pz:hit:1:dark:b', 'a')), /Done/);
   assert.match(text(await click('pz:hit:1:dark:b', 'a')), /already on them/);
   await click('pz:hit:1:chain:b', 'a');
@@ -359,8 +360,7 @@ const exif = turn =>
   await ping(B, { events: ['unchained', 'made up', { x: 1 }, '__proto__'] });
   await wait();
   assert.match(text(first.payload), /Blindfolded by <@a>/);
-  assert.match(text(first.payload), /broke free/);
-  assert.ok(!text(messageOf('a').payload).includes('broke free'));
+  assert.ok(!text(messageOf('a').payload).includes('Blindfolded'));
   assert.match(text(await click('pz:hit:1:chain:b', 'a')), /Done/);
   // b wants to be left alone, then changes their mind
   await click('pz:calm:1', 'b');
@@ -383,8 +383,8 @@ const exif = turn =>
   ch.messages.fetch = async () => {
     throw Object.assign(new Error('Unknown Message'), { code: 10008 });
   };
-  await ping(B, { progress: 61, events: ['slip'] });
-  await wait();
+  await ping(B, { progress: 61 });
+  await page.tick();
   ch.messages.fetch = fetchMessage;
   assert.equal(players().b, undefined);
   await page.tick();

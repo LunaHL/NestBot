@@ -1,5 +1,16 @@
 # NestBot Changelog
 
+### V 1.33.1 (December 2026)
+
+**Fixed (puzzle page)**
+
+- The picture on the pieces could vanish and leave only blurry dark shapes, when the browser cleared them from the graphics card. The pieces are now kept in normal memory
+- You can't tickle, blindfold or chain yourself any more
+
+**Changed**
+
+- The message of someone who puzzles only lists who sabotaged them, not every piece that jumped away
+
 ## V 1.33 (December 2026)
 
 **New: the puzzle page can take over as the Puzzle of the Day**
