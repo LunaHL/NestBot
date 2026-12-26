@@ -56,12 +56,16 @@ button {
 .bar button {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  padding: 0;
+  align-content: center;
+  gap: 3px;
+  min-width: 78px;
+  height: 56px;
+  padding: 0 8px;
   border: 0;
   border-radius: 10px;
   background: transparent;
+  font-size: 13px;
+  font-weight: 600;
 }
 .bar button:hover {
   background: #cdd6d0;
@@ -70,7 +74,8 @@ button {
   background: var(--ink);
   color: var(--board);
 }
-.bar svg {
+.bar svg,
+.more svg {
   width: 22px;
   height: 22px;
   fill: none;
@@ -79,30 +84,60 @@ button {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.progress {
-  min-width: 58px;
-  padding: 0 8px 0 10px;
-  text-align: right;
-  font-weight: 700;
+.status {
+  position: fixed;
+  left: 50%;
+  top: 14px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 44px;
+  padding: 0 16px;
+  background: var(--board);
+  border-radius: 12px;
+  border-bottom: 3px solid var(--board-edge);
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-
-.tip {
-  position: fixed;
-  pointer-events: none;
-  padding: 5px 10px;
-  border-radius: 8px;
-  background: var(--ink);
-  color: var(--board);
-  font-size: 14px;
-  white-space: nowrap;
-  transform: translate(-50%, -100%);
+#meter {
+  width: 160px;
+}
+.status b {
+  min-width: 2.6em;
+  text-align: right;
+}
+.more {
+  inset: auto auto calc(92px + env(safe-area-inset-bottom)) 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 6px;
+  border: 0;
+  border-radius: 14px;
+  border-bottom: 3px solid var(--board-edge);
+  background: var(--board);
+  color: inherit;
+}
+.more button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 46px;
+  padding: 0 18px 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+}
+.more button:hover {
+  background: #cdd6d0;
 }
 
 .preview {
   position: fixed;
   right: 14px;
-  top: 14px;
+  top: 72px;
   width: min(340px, 44vw);
   padding: 6px;
   background: var(--board);
@@ -171,7 +206,7 @@ h1 {
 .done {
   position: fixed;
   left: 50%;
-  bottom: calc(84px + env(safe-area-inset-bottom));
+  bottom: calc(14px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   display: flex;
   align-items: center;
@@ -239,7 +274,7 @@ h1 {
 .notice {
   position: fixed;
   left: 50%;
-  top: 18px;
+  top: 72px;
   transform: translateX(-50%);
   max-width: calc(100vw - 24px);
   padding: 10px 18px;
@@ -263,23 +298,25 @@ body.dark .preview {
   gap: 12px;
 }
 #albumBar {
-  appearance: none;
   display: block;
   width: 100%;
-  height: 10px;
   margin: 0 0 18px;
+}
+progress {
+  appearance: none;
+  height: 10px;
   border: 0;
   border-radius: 5px;
   overflow: hidden;
   background: #c3ccc6;
 }
-#albumBar::-webkit-progress-bar {
+progress::-webkit-progress-bar {
   background: #c3ccc6;
 }
-#albumBar::-webkit-progress-value {
+progress::-webkit-progress-value {
   background: var(--go);
 }
-#albumBar::-moz-progress-bar {
+progress::-moz-progress-bar {
   background: var(--go);
 }
 .days {
@@ -349,10 +386,17 @@ body.dark .preview {
     width: auto;
     min-width: 0;
   }
-  .progress {
-    min-width: 46px;
-    padding: 0 4px;
+  /* Album on the left, the rest of the line for the progress */
+  .status {
+    left: auto;
+    right: 14px;
+    transform: none;
+    gap: 8px;
+    padding: 0 12px;
     font-size: 15px;
+  }
+  #meter {
+    width: 64px;
   }
   dialog {
     padding: 16px;
@@ -361,7 +405,6 @@ body.dark .preview {
     grid-template-columns: 1fr 1fr;
   }
   .notice {
-    top: 68px;
     width: max-content;
   }
   .done {

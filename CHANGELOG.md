@@ -1,5 +1,14 @@
 # NestBot Changelog
 
+### V 1.33.2 (December 2026)
+
+**Changed (puzzle page): easier to read**
+
+- Tidy up keeps the middle free, loose pieces go around it
+- The tools have names: Edges, Picture, Tidy up, See all. Table colour, sound and full screen are under More
+- Number of pieces and progress are at the top
+- Pieces use the whole screen, on phones they're about twice as big
+
 ### V 1.33.1 (December 2026)
 
 **Fixed (puzzle page)**

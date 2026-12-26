@@ -127,7 +127,8 @@ let edgesOnly = false,
   tableNo = 0,
   dirty = true,
   dragDirty = false;
-const BAR = 74; // room for the toolbar
+const BAR = 88; // room for the toolbar
+const TOP = 66; // and for what's on top
 
 function buildGame(pic, n, seed, saved) {
   const src = pic.canvas,
@@ -239,7 +240,8 @@ function buildGame(pic, n, seed, saved) {
   }
   edgesOnly = false;
   $('bEdges').setAttribute('aria-pressed', 'false');
-  $('bar').hidden = false;
+  $('bar').hidden = $('status').hidden = false;
+  $('count').textContent = `${pieces.length} pieces`;
   $('done').hidden = true;
   const pv = $('preview').firstElementChild,
     small = 680 / Math.max(W, H);
@@ -322,10 +324,7 @@ function groupBounds(g) {
 let glide = null,
   fitted = false; // fitted: view not changed since "see everything"
 function fit(animated = true) {
-  let x0 = 1e9,
-    y0 = 1e9,
-    x1 = -1e9,
-    y1 = -1e9;
+  let [x0, y0, x1, y1] = [1e9, 1e9, -1e9, -1e9];
   for (const g of G.groups)
     if (visible(g)) {
       const b = groupBounds(g);
@@ -336,9 +335,14 @@ function fit(animated = true) {
     }
   if (x0 > x1) return;
   const pad = Math.min(36, vw * 0.04),
-    h = vh - BAR,
+    // finished: the panel with the result is there instead of the tools
+    h = vh - (G.done ? $('done').offsetHeight + 28 : BAR) - TOP,
     s = Math.min(1.6, (vw - 2 * pad) / (x1 - x0), (h - 2 * pad) / (y1 - y0));
-  const to = { s, x: (x0 + x1) / 2 - vw / 2 / s, y: (y0 + y1) / 2 - h / 2 / s };
+  const to = {
+    s,
+    x: (x0 + x1) / 2 - vw / 2 / s,
+    y: (y0 + y1) / 2 - (TOP + h / 2) / s,
+  };
   if (animated && !matchMedia('(prefers-reduced-motion: reduce)').matches)
     glide = { from: { ...cam }, to, t: performance.now() };
   else {
@@ -359,7 +363,7 @@ function tidy() {
     px = G.cw * 1.64,
     py = G.ch * 1.64;
   const blocked = G.groups.filter(g => g.pieces.length > 1).map(groupBounds);
-  if (!blocked.length) blocked.push([0, 0, G.W, G.H]);
+  blocked.push([0, 0, G.W, G.H]); // room to puzzle in the middle
   const mid = blocked.reduce((a, b) => [
     Math.min(a[0], b[0]),
     Math.min(a[1], b[1]),
@@ -368,7 +372,7 @@ function tidy() {
   ]);
   const mx = (mid[0] + mid[2]) / 2,
     my = (mid[1] + mid[3]) / 2,
-    ratio = vw / Math.max(200, vh - BAR),
+    ratio = vw / Math.max(200, vh - BAR - TOP),
     slots = [];
   const nx = Math.ceil(
       (mid[2] - mid[0]) / px + Math.sqrt(singles.length * ratio * 2) + 4,
@@ -464,10 +468,11 @@ function drop(g) {
   if (G.groups.length === 1) finish(false);
 }
 function showProgress() {
-  $('progress').textContent =
-    Math.floor(
-      (100 * (G.pieces.length - G.groups.length)) / (G.pieces.length - 1),
-    ) + '%';
+  const n = Math.floor(
+    (100 * (G.pieces.length - G.groups.length)) / (G.pieces.length - 1),
+  );
+  $('progress').textContent = `${n}%`;
+  $('meter').value = n;
 }
 function finish(already) {
   G.done = true;
@@ -479,6 +484,8 @@ function finish(already) {
     pad = v => String(v).padStart(2, '0');
   finishText = `${G.pieces.length} pieces in ${s >= 3600 ? Math.floor(s / 3600) + ':' + pad(Math.floor(s / 60) % 60) : Math.floor(s / 60)}:${pad(s % 60)}`;
   $('done').hidden = false;
+  $('bar').hidden = true;
+  if ($('more').matches(':popover-open')) $('more').hidePopover();
   $('preview').hidden = true;
   $('bPreview').setAttribute('aria-pressed', 'false');
   fit(!already);
@@ -950,6 +957,7 @@ async function report() {
                   (r.streak > 1 ? ` ${r.streak}-day streak!` : '')
                 : 'No coins, because it isn’t today’s puzzle any more.'),
     );
+    if (fitted) fit(); // the panel grew
   } catch (e) {
     if (e.status)
       return show('This link doesn’t work any more, so it couldn’t be saved.');
@@ -1282,7 +1290,7 @@ function setPeek(price) {
   $('bPreview').hidden = price === null;
   $('bPreview').setAttribute(
     'aria-label',
-    price ? `Show the picture for ${coins(price)}` : 'Show the picture',
+    price ? `Picture, costs ${coins(price)}` : 'Picture',
   );
 }
 function togglePreview() {
@@ -1341,9 +1349,12 @@ $('bTable').onclick = () => {
   store('puzzle:table', tableNo);
   dirty = true;
 };
+const showSound = () => {
+  $('soundText').textContent = soundOn ? 'Sound is on' : 'Sound is off';
+};
 $('bSound').onclick = () => {
   soundOn = !soundOn;
-  toggle('bSound', soundOn);
+  showSound();
   store('puzzle:sound', soundOn);
 };
 $('bFull').onclick = () =>
@@ -1351,27 +1362,6 @@ $('bFull').onclick = () =>
     ? document.exitFullscreen()
     : document.documentElement.requestFullscreen().catch(() => {});
 $('bFull').hidden = !document.fullscreenEnabled;
-document.querySelectorAll('.bar button').forEach(b => {
-  const show = e => {
-    if (e.pointerType === 'touch') return;
-    const r = b.getBoundingClientRect(),
-      t = $('tip');
-    t.textContent = b.getAttribute('aria-label');
-    t.style.left = Math.max(80, Math.min(vw - 80, r.left + r.width / 2)) + 'px';
-    t.style.top = r.top - 12 + 'px';
-    t.hidden = false;
-  };
-  b.addEventListener('pointerenter', show);
-  b.addEventListener('focus', () => {
-    if (b.matches(':focus-visible')) show({});
-  });
-  b.addEventListener('pointerleave', () => {
-    $('tip').hidden = true;
-  });
-  b.addEventListener('blur', () => {
-    $('tip').hidden = true;
-  });
-});
 {
   // the preview can be moved
   const p = $('preview');
@@ -1425,7 +1415,7 @@ document.addEventListener('visibilitychange', () => {
 });
 tableNo = (load('puzzle:table') || 0) % TABLES.length;
 soundOn = load('puzzle:sound') !== false;
-toggle('bSound', soundOn);
+showSound();
 (async () => {
   if (!PUZZLE_ID) return showAlbum();
   let p, b;
