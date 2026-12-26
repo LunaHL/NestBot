@@ -1,5 +1,15 @@
 # NestBot Changelog
 
+### V 1.33.4 (December 2026)
+
+**Changed (puzzle page)**
+
+- The message of someone who puzzles stays where it is. After a break it's updated instead of being posted again at the bottom
+
+**Fixed**
+
+- No more errors in the log for puzzles whose channel was deleted
+
 ### V 1.33.3 (December 2026)
 
 **Fixed (puzzle page on phones)**

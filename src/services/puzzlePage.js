@@ -619,7 +619,9 @@ async function refresh(id) {
     await message.edit({ ...payload, attachments: [] });
   } catch (e) {
     cards.delete(id); // try again next time
-    console.error(`[PuzzlePage] Card #${id} not updated:`, e.message);
+    // 10003: someone deleted the channel
+    if (e.code !== 10003)
+      console.error(`[PuzzlePage] Card #${id} not updated:`, e.message);
   }
 }
 
@@ -711,11 +713,9 @@ const updatePlayer = (id, userId) =>
       });
     try {
       const channel = await client.channels.fetch(p.channelId);
-      if (!mine || (now && !mine.live)) {
-        // Back after a break: a new message, so the others notice
+      if (!mine) {
         const sent = await channel.send(payload);
         remember({ messageId: sent.id, live: now });
-        if (mine) await dropMessage(channel, mine.messageId);
       } else {
         const message = await channel.messages.fetch(mine.messageId);
         await message.edit(payload);
@@ -724,8 +724,8 @@ const updatePlayer = (id, userId) =>
       cards.set(key, text);
     } catch (e) {
       cards.delete(key); // try again next time
-      if (e.code === 10008)
-        // someone deleted the message: they get a new one
+      if ([10003, 10008].includes(e.code))
+        // someone deleted the channel or the message: they get a new one
         change(s => {
           delete s.puzzles[id]?.players?.[userId];
         });

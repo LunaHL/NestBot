@@ -368,7 +368,7 @@ const exif = turn =>
   assert.ok(!text(first.payload).includes('pz:hit'));
   assert.match(text(await click('pz:hit:1:tickle:b', 'a')), /don’t want/);
   await click('pz:calm:1', 'b');
-  // Page closed: a break. Back again: a new message, the old one goes
+  // Page closed: a break. Back again: the same message, it stays where it is
   await ping(B, { progress: 44 });
   await later(50000, () => page.tick());
   assert.match(text(first.payload), /<@b> is taking a break.*\*\*44%/);
@@ -376,8 +376,9 @@ const exif = turn =>
   count = ch.sent.length;
   await ping(B, { progress: 60 });
   await wait();
-  assert.equal(ch.sent.length, count + 1);
-  assert.ok(first.deleted && messageOf('b') !== first);
+  assert.equal(ch.sent.length, count, 'no new message');
+  assert.ok(!first.deleted && messageOf('b') === first);
+  assert.match(text(first.payload), /60%.*pz:hit:1:tickle:b/);
   // Someone deletes the message: they get a new one
   const { fetch: fetchMessage } = ch.messages;
   ch.messages.fetch = async () => {
@@ -389,6 +390,21 @@ const exif = turn =>
   assert.equal(players().b, undefined);
   await page.tick();
   assert.match(text(messageOf('b').payload), /61%/);
+  // The channel is gone: no error, and not tried again after every restart
+  const { fetch: fetchChannel } = client.channels;
+  const { error } = console;
+  const errors = [];
+  console.error = (...a) => errors.push(a.join(' '));
+  client.channels.fetch = async () => {
+    throw Object.assign(new Error('Unknown Channel'), { code: 10003 });
+  };
+  await ping(B, { progress: 62 });
+  await page.tick();
+  client.channels.fetch = fetchChannel;
+  console.error = error;
+  assert.deepEqual([errors, players().b], [[], undefined]);
+  await page.tick();
+  assert.match(text(messageOf('b').payload), /62%/);
 
   // ---------- A look at the whole picture costs coins, once ----------
   const nestcoins = load('services/nestcoins');
