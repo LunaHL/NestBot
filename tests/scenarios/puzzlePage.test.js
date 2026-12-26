@@ -579,6 +579,9 @@ const exif = turn =>
   assert.equal(TASKS.puzzle.open('g', 'd'), false);
   assert.match(await info('d'), /🥇 Solved in \*\*5:00/);
   assert.match(linkOf(await click('pz:album:3', 'd')), /#[0-9a-f]{32}$/);
+  // Numbers count what came out in that channel, not the tests or what waits
+  await wait();
+  assert.ok(main.sent.some(m => /<@d> laid puzzle #1 /.test(text(m.payload))));
   // The day after: recap on the next card, also on one with a code
   assert.deepEqual(page.resultsOn('g', day(0)), [
     { userId: 'd', seconds: 300 },

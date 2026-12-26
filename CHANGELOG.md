@@ -1,5 +1,11 @@
 # NestBot Changelog
 
+### V 1.33.6 (December 2026)
+
+**Changed (puzzle page)**
+
+- The number of a puzzle counts the ones that came out in its channel. Tests and pictures that still wait don't count, so the first Puzzle of the Day is #1. Links and progress stay the same
+
 ### V 1.33.5 (December 2026)
 
 **Changed (puzzle page)**

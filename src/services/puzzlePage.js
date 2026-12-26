@@ -476,20 +476,26 @@ const isDailyCard = p =>
   isDaily(p.guildId) &&
   (p.channelId || channelOf(p.guildId)) === channelOf(p.guildId);
 
-/** Is it one of the first ones in the puzzle channel? Then explain it. */
-function isNewHere(id) {
+/**
+ * The number people see: 1 for the first puzzle in its channel, and so on. The
+ * id also counts tests and what still waits, but links and saved games need it.
+ */
+function numberOf(id) {
   const p = getPuzzle(id);
+  const channelId = p.channelId || channelOf(p.guildId);
   return (
-    isDailyCard(p) &&
+    1 +
     Object.entries(store().puzzles).filter(
       ([other, x]) =>
         other !== id &&
         x.messageId &&
-        x.channelId === channelOf(p.guildId) &&
+        x.channelId === channelId &&
         (!p.messageId || x.at < p.at),
-    ).length < 3
+    ).length
   );
 }
+/** Is it one of the first ones in the puzzle channel? Then explain it. */
+const isNewHere = id => isDailyCard(getPuzzle(id)) && numberOf(id) <= 3;
 
 function cardEmbed(id) {
   const p = getPuzzle(id);
@@ -497,7 +503,9 @@ function cardEmbed(id) {
   const embed = new EmbedBuilder()
     .setColor(level.color)
     .setTitle(
-      isDailyCard(p) ? '🧩 Puzzle of the Day' : `🧩 Puzzle #${id} (test)`,
+      isDailyCard(p)
+        ? '🧩 Puzzle of the Day'
+        : `🧩 Puzzle #${numberOf(id)} (test)`,
     )
     .setDescription(
       `${p.date ? `**${prettyDate(p.date)}**\n` : ''}🎨 Picture by ${artist(p)}`,
@@ -641,6 +649,7 @@ const inChat = serial();
 
 async function playerCard(id, userId) {
   const p = getPuzzle(id);
+  const number = numberOf(id); // now: it can be removed while we wait below
   const now = playing(id, userId);
   const solved = p.solved[userId];
   const embed = new EmbedBuilder().setColor(AMBER);
@@ -653,7 +662,7 @@ async function playerCard(id, userId) {
     embed
       .setColor(PLACE_COLORS[place] || COLORS.success)
       .setDescription(
-        `### ${MEDALS[place] || '✅'} Finished!\n<@${userId}> laid puzzle #${id} in **${clock(solved.seconds)}**` +
+        `### ${MEDALS[place] || '✅'} Finished!\n<@${userId}> laid puzzle #${number} in **${clock(solved.seconds)}**` +
           (solved.coins ? `\n💰 +${solved.coins}` : '') +
           (solved.streak > 1 ? `  🔥 ${solved.streak}-day streak` : ''),
       );
@@ -663,7 +672,7 @@ async function playerCard(id, userId) {
     embed.setDescription(
       [
         `### ${'▰'.repeat(full)}${'▱'.repeat(10 - full)} ${now.progress}%`,
-        `<@${userId}> is on puzzle #${id}, ${Date.now() - now.movedAt < 30000 ? 'moving pieces' : 'having a rest'}`,
+        `<@${userId}> is on puzzle #${number}, ${Date.now() - now.movedAt < 30000 ? 'moving pieces' : 'having a rest'}`,
         ...(isCalm(userId) ? ['🕊️ No sabotage, please'] : []),
         ...log.map(line => `> ${line}`),
       ].join('\n'),
@@ -681,7 +690,7 @@ async function playerCard(id, userId) {
     embed
       .setColor(COLORS.muted)
       .setDescription(
-        `💤 <@${userId}> is taking a break from puzzle #${id}${progress ? ` at **${progress}%**` : ''}`,
+        `💤 <@${userId}> is taking a break from puzzle #${number}${progress ? ` at **${progress}%**` : ''}`,
       );
   }
   return {
