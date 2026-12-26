@@ -252,7 +252,7 @@ function buildGame(pic, n, seed, saved) {
   if (!saved) tidy();
   sortGroups();
   showProgress();
-  fit(false);
+  fit(false, true);
   if (G.groups.length === 1) finish(true);
   save();
   dirty = true;
@@ -322,8 +322,14 @@ function groupBounds(g) {
   return [g.x + x0 * G.cw, g.y + y0 * G.ch, g.x + x1 * G.cw, g.y + y1 * G.ch];
 }
 let glide = null,
-  fitted = false; // fitted: view not changed since "see everything"
-function fit(animated = true) {
+  fitted = false, // fitted: view not changed since "see everything"
+  closer = false; // the button offers to zoom in
+const CLOSE = 44; // a piece this big (in pixels) is easy to see and to grab
+const touchScreen = matchMedia('(pointer: coarse)');
+const tooSmall = s =>
+  touchScreen.matches && Math.min(G.cw, G.ch) * s < CLOSE - 1;
+/** Show everything. near: on touch screens only as much as stays big enough. */
+function fit(animated = true, near = false) {
   let [x0, y0, x1, y1] = [1e9, 1e9, -1e9, -1e9];
   for (const g of G.groups)
     if (visible(g)) {
@@ -337,7 +343,14 @@ function fit(animated = true) {
   const pad = Math.min(36, vw * 0.04),
     // finished: the panel with the result is there instead of the tools
     h = vh - (G.done ? $('done').offsetHeight + 28 : BAR) - TOP,
-    s = Math.min(1.6, (vw - 2 * pad) / (x1 - x0), (h - 2 * pad) / (y1 - y0));
+    all = Math.min(1.6, (vw - 2 * pad) / (x1 - x0), (h - 2 * pad) / (y1 - y0));
+  near &&= tooSmall(all);
+  if (near) {
+    // the biggest joined part, or where the free middle and loose pieces meet
+    const big = G.groups.find(g => g.pieces.length > 1 && visible(g));
+    [x0, y0, x1, y1] = big ? groupBounds(big) : [0, 0, G.W, 0];
+  }
+  const s = near ? CLOSE / Math.min(G.cw, G.ch) : all;
   const to = {
     s,
     x: (x0 + x1) / 2 - vw / 2 / s,
@@ -349,7 +362,14 @@ function fit(animated = true) {
     glide = null;
     Object.assign(cam, to);
   }
-  dirty = fitted = true;
+  dirty = true;
+  fitted = !near;
+}
+function showFit() {
+  if (closer === (fitted && tooSmall(cam.s))) return;
+  closer = !closer;
+  $('fitText').textContent = closer ? 'Zoom in' : 'See all';
+  $('fitPlus').toggleAttribute('hidden', !closer);
 }
 
 // ---------- Groups ----------
@@ -581,6 +601,7 @@ function render(now) {
   const k = cam.s * dpr;
   const view = [cam.x, cam.y, cam.x + vw / cam.s, cam.y + vh / cam.s];
   if (dirty) {
+    showFit();
     // the table without the held piece; it stays as it is while dragging
     stillCtx.setTransform(1, 0, 0, 1, 0, 0);
     stillCtx.fillStyle = TABLES[tableNo];
@@ -1098,8 +1119,10 @@ $('album').addEventListener('cancel', e => {
 // ---------- Mouse, touch, pen ----------
 const pointers = new Map();
 let drag = null,
-  pinch = null;
-function hit(sx, sy, slack) {
+  pinch = null,
+  twoFingers = false; // they know how to move the table
+const NEAR = 12; // this many pixels next to a piece still grabs it
+function hit(sx, sy, slack = NEAR) {
   const spots = [[0, 0]];
   if (slack)
     for (let a = 0; a < 8; a++)
@@ -1149,8 +1172,13 @@ function edgePan() {
           ? (v - max + zone) / zone
           : 0;
   if (!drag.moved) return;
-  const px = Math.max(-1, Math.min(1, push(drag.sx, vw))),
+  let px = Math.max(-1, Math.min(1, push(drag.sx, vw))),
     py = Math.max(-1, Math.min(1, push(drag.sy, vh)));
+  // Picked up right at the edge: only once it has been away from there
+  drag.freeX ||= !px;
+  drag.freeY ||= !py;
+  if (!drag.freeX) px = 0;
+  if (!drag.freeY) py = 0;
   if (px || py) {
     cam.x += (px * 11) / cam.s;
     cam.y += (py * 11) / cam.s;
@@ -1187,10 +1215,11 @@ table.addEventListener('pointerdown', e => {
   if (pointers.size === 2) {
     endDrag();
     pinch = pinchState();
+    twoFingers = true;
     return;
   }
   if (pointers.size > 2 || e.button !== 0 || G.done) return;
-  const g = hit(e.clientX, e.clientY, e.pointerType === 'mouse' ? 0 : 12);
+  const g = hit(e.clientX, e.clientY);
   if (!g) return;
   if (chained(g)) {
     fx.numb = true;
@@ -1221,7 +1250,7 @@ table.addEventListener('pointermove', e => {
   if (!p) {
     if (e.pointerType === 'mouse')
       table.style.cursor =
-        !G.done && hit(e.clientX, e.clientY, 0) ? 'grab' : 'default';
+        !G.done && hit(e.clientX, e.clientY) ? 'grab' : 'default';
     return;
   }
   const dx = e.clientX - p.x,
@@ -1240,6 +1269,13 @@ table.addEventListener('pointermove', e => {
     drag.moved = true;
     moveDrag();
   } else if (!drag && !pinch && !fx.numb) {
+    if (e.pointerType === 'touch' && !G.done) {
+      // One finger that misses a piece must not move the table
+      p.way = (p.way || 0) + Math.hypot(dx, dy);
+      if (p.way > 24 && !twoFingers && $('notice').hidden)
+        notice('Use two fingers to move the table or zoom.');
+      return;
+    }
     cam.x -= dx / cam.s;
     cam.y -= dy / cam.s;
     table.style.cursor = 'grabbing';
@@ -1340,10 +1376,10 @@ $('bTidy').onclick = () => {
   if (!G.done) {
     tidy();
     save();
-    fit();
+    fit(true, true);
   }
 };
-$('bFit').onclick = () => fit();
+$('bFit').onclick = () => fit(true, closer);
 $('bTable').onclick = () => {
   tableNo = (tableNo + 1) % TABLES.length;
   store('puzzle:table', tableNo);

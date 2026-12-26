@@ -1,5 +1,14 @@
 # NestBot Changelog
 
+### V 1.33.3 (December 2026)
+
+**Fixed (puzzle page on phones)**
+
+- Pieces were tiny, because the whole table had to fit on the screen. The puzzle now opens close enough to see and grab them. "See all" shows everything, and then becomes "Zoom in"
+- The table no longer slides away when a finger misses a piece. Two fingers move it and zoom, the page says so when needed
+- A piece picked up at the edge of the screen no longer makes the table slide (also with the mouse)
+- With the mouse, clicking just next to a piece now grabs it instead of moving the table
+
 ### V 1.33.2 (December 2026)
 
 **Changed (puzzle page): easier to read**
