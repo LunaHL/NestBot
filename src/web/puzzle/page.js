@@ -41,9 +41,8 @@ function gridFor(n, w, h) {
 /** Every edge as a list of points: 2 = straight, 10 = three Bézier curves with a tab. */
 function cutEdges(cols, rows, cw, ch, seed) {
   const r = rng(seed),
-    size = Math.min(cw, ch),
-    t = 0.1;
-  const j = () => (r() - 0.5) * 0.08;
+    size = Math.min(cw, ch);
+  const between = (lo, hi) => lo + r() * (hi - lo);
   function edge(x, y, dx, dy, border) {
     if (border)
       return [
@@ -51,11 +50,14 @@ function cutEdges(cols, rows, cw, ch, seed) {
         [x + dx, y + dy],
       ];
     const f = r() < 0.5 ? -1 : 1,
-      a = j(),
-      b = j(),
-      c = j(),
-      d = j(),
-      e = j();
+      a = between(-0.08, 0.08), // how the edge swings before the tab
+      e = between(-0.08, 0.08), // and after it
+      b = between(-0.1, 0.1), // the tab's place
+      c = between(-0.02, 0.02),
+      d = between(-0.035, 0.035), // how much it leans
+      t = between(0.065, 0.11), // its length
+      n = between(0.05, 0.14), // its neck: thin or wide
+      k = between(0.7, 1.3); // its head: flat or long
     const len = Math.hypot(dx, dy),
       ux = dx / len,
       uy = dy / len;
@@ -68,10 +70,10 @@ function cutEdges(cols, rows, cw, ch, seed) {
       [x, y],
       p(0.2, a),
       p(0.5 + b + d, -t + c),
-      p(0.5 - t + b, t + c),
-      p(0.5 - 2 * t + b - d, 3 * t + c),
-      p(0.5 + 2 * t + b - d, 3 * t + c),
-      p(0.5 + t + b, t + c),
+      p(0.5 - n + b, t + c),
+      p(0.5 - n + b - k * (n + d), t + c + 2 * t * k),
+      p(0.5 + n + b + k * (n - d), t + c + 2 * t * k),
+      p(0.5 + n + b, t + c),
       p(0.5 + b + d, -t + c),
       p(0.8, e),
       [x + dx, y + dy],
@@ -441,9 +443,11 @@ function neighbours(p) {
 }
 /** After letting go: join everything that's close enough to its real neighbour. */
 function snap(g) {
+  // Fingers are less exact than a mouse
+  const [most, px] = touchScreen.matches ? [0.45, 13] : [0.3, 9];
   const tol = Math.min(
-    Math.min(G.cw, G.ch) * 0.3,
-    Math.max(Math.min(G.cw, G.ch) * 0.17, 9 / cam.s),
+    Math.min(G.cw, G.ch) * most,
+    Math.max(Math.min(G.cw, G.ch) * 0.17, px / cam.s),
   );
   let joined = false,
     again = true;
@@ -594,7 +598,7 @@ function render(now) {
     dirty = true;
     if (k >= 1) glide = null;
   }
-  if (drag) edgePan();
+  if (drag) edgePan(now);
   const wobble = stepFx(now);
   if (G.flash || (G.done && G.fade !== 1)) dragDirty = true;
   if (!dirty && !dragDirty) return;
@@ -691,6 +695,7 @@ const fx = {
   shake: null,
   numb: false,
   aim: [0, 0],
+  finger: false,
   active: false,
 };
 function resetFx() {
@@ -831,7 +836,7 @@ function slip(now) {
   dirty = true;
 }
 function drawDark(now) {
-  const r = Math.min(vw, vh) * 0.17,
+  const r = Math.min(vw, vh) * (fx.finger ? 0.32 : 0.17),
     [x, y] = fx.aim,
     l = ctx.createRadialGradient(x, y, r * 0.35, x, y, r);
   l.addColorStop(0, 'rgba(6,12,15,0)');
@@ -1162,7 +1167,7 @@ function moveDrag() {
   drag.g.y = wy - drag.dy;
   dragDirty = true;
 }
-function edgePan() {
+function edgePan(now) {
   // dragging a piece to the edge moves the table
   const zone = 34,
     push = (v, max) =>
@@ -1179,9 +1184,15 @@ function edgePan() {
   drag.freeY ||= !py;
   if (!drag.freeX) px = 0;
   if (!drag.freeY) py = 0;
-  if (px || py) {
-    cam.x += (px * 11) / cam.s;
-    cam.y += (py * 11) / cam.s;
+  if (!px && !py) drag.edge = 0;
+  else {
+    drag.edge ||= drag.frame = now;
+    // half the screen's width per second, however fast the screen is
+    const way = (vw / 2) * (Math.min(50, now - drag.frame) / 1000);
+    drag.frame = now;
+    if (drag.touch && now - drag.edge < 400) return; // just passing by
+    cam.x += (px * way) / cam.s;
+    cam.y += (py * way) / cam.s;
     moveDrag();
     dirty = true;
     fitted = false;
@@ -1192,6 +1203,11 @@ function endDrag() {
   const g = drag.g;
   drag = null;
   drop(g);
+}
+/** The light while blindfolded: above a finger, which would cover it. */
+function aimAt(e) {
+  fx.finger = e.pointerType === 'touch';
+  fx.aim = [e.clientX, e.clientY - (fx.finger ? 55 : 0)];
 }
 function pinchState() {
   const [a, b] = [...pointers.values()];
@@ -1208,9 +1224,12 @@ table.addEventListener('pointerdown', e => {
   } catch {
     /* pointer already gone */
   }
+  // A second finger or the palm while a piece is on its way: not meant
+  if (drag?.touch && Math.hypot(drag.sx - drag.x0, drag.sy - drag.y0) > 12)
+    return;
   glide = null;
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  fx.aim = [e.clientX, e.clientY];
+  aimAt(e);
   fx.numb = false;
   if (pointers.size === 2) {
     endDrag();
@@ -1238,6 +1257,9 @@ table.addEventListener('pointerdown', e => {
     dy: wy - g.y,
     sx: e.clientX,
     sy: e.clientY,
+    x0: e.clientX,
+    y0: e.clientY,
+    touch: e.pointerType === 'touch',
     moved: false,
   };
   table.style.cursor = 'grabbing';
@@ -1245,8 +1267,8 @@ table.addEventListener('pointerdown', e => {
 });
 table.addEventListener('pointermove', e => {
   if (!G) return;
-  fx.aim = [e.clientX, e.clientY];
   const p = pointers.get(e.pointerId);
+  if (p || e.pointerType === 'mouse') aimAt(e);
   if (!p) {
     if (e.pointerType === 'mouse')
       table.style.cursor =

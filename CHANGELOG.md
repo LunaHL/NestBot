@@ -1,5 +1,17 @@
 # NestBot Changelog
 
+### V 1.33.7 (December 2026)
+
+**Fixed (puzzle page on phones)**
+
+- The table hardly moves by accident any more while you carry a piece: at the edge of the screen it waits a moment and scrolls slower, equally fast on every screen. A second finger or the palm no longer drops the piece
+- Pieces join more easily with a finger
+- Blindfolded on a phone: the light is bigger and above the finger instead of under it
+
+**Changed**
+
+- Tabs are round, flat, thin or wide and sit in different places, so pieces are easier to tell apart. Puzzles you started keep their progress, only the shapes change
+
 ### V 1.33.6 (December 2026)
 
 **Changed (puzzle page)**
